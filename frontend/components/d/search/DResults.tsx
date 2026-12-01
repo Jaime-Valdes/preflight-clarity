@@ -32,6 +32,7 @@ import { keepClearOfTray } from "@/components/c/shell/CompareTray";
 import { useFlightSource, useHrefs } from "@/components/c/shell/ToolContext";
 import { scheduleAttribution } from "@/components/d/brand/attribution";
 import { D_LINK, D_PILL_OUTLINE, D_PILL_PRIMARY } from "@/components/d/brand/buttons";
+import { DRouteFares } from "@/components/d/fares/DRouteFares";
 import { CloudMascot } from "@/components/d/brand/CloudMascot";
 import { DLoading } from "@/components/d/brand/Loading";
 import { cloudReact } from "@/components/d/cloud/react";
@@ -156,7 +157,7 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
 
   // The day through the store (docs/REAL_DATA.md): loaded once per session, the same snapshot every D page reads.
   const source = useFlightSource();
-  const { provider, served, routeHistory, listings } = useRouteDay({ origin, destination, date });
+  const { provider, served, routeHistory, listings, fares } = useRouteDay({ origin, destination, date });
   const search = useMemo(() => runSearch({ origin, destination, date }, source), [origin, destination, date, source]);
   useEffect(() => {
     source.ensure({ origin, destination, date });
@@ -378,6 +379,8 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
               ) : null}
             </button>
           </div>
+
+          {ready && total > 0 ? <DRouteFares fares={fares} daysUntil={daysUntil} origin={origin} destination={destination} placement="results" /> : null}
 
           {swapNote ? (
             <p className="mt-2 flex items-start gap-2 rounded-2xl bg-breeze-50/70 px-3.5 py-2.5 text-[13px] leading-snug text-ink-700 ring-1 ring-inset ring-breeze-100">

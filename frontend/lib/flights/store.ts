@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { daysBetween, toISODate } from "@preflight/shared/dates";
+import { fareBandFor, isRouteFares, type RouteFares } from "@preflight/shared/fares";
 import { isRouteOnTime, type RouteOnTime } from "@preflight/shared/onTime";
 import { isRouteHistoryDay, type RouteHistoryDay } from "@preflight/shared/routeHistory";
 import { optionsFromSchedule, type RouteDaySchedule } from "@preflight/shared/schedule";
@@ -27,6 +28,8 @@ import { track } from "@/lib/analytics";
  * Each settled day says whether its listings are the provider's (`listings: "real"`) or the illustrative
  * stand-in, and why the stand-in (`illustrativeWhy`); a day's first settling sends `d_day_loaded` with both
  * (docs/ANALYTICS.md), so how often visitors see real flights can be counted.
+ * And the route's real fares (`fares`: what travellers paid, the US DOT's ticket survey, and the lowest fare Aviasales
+ * users found lately for the day; shared/src/fares.ts): null when the API sent none.
  */
 
 export type DayProvider = RouteDaySchedule["provider"];
@@ -54,7 +57,7 @@ export type IllustrativeWhy =
 
 /** What is known about a route-day: loading until a load started by ensureRouteDay settles. */
 export type RouteDayState =
-  | { status: "loading"; results: null; provider: null; fetchedAt: null; served: null; onTime: null; routeHistory: null; listings: null; illustrativeWhy: null }
+  | { status: "loading"; results: null; provider: null; fetchedAt: null; served: null; onTime: null; routeHistory: null; listings: null; illustrativeWhy: null; fares: null }
   /** `served`: the route has nonstop service (true), nobody flies it nonstop (false), or the provider could not say (null: a day with no rows). */
   | {
       status: "ready";
@@ -67,9 +70,10 @@ export type RouteDayState =
       listings: DayListings;
       /** Null when the listings are real. */
       illustrativeWhy: IllustrativeWhy | null;
+      fares: RouteFares | null;
     }
   /** Neither the API nor the generator could give the day (an invalid date, say): what the generator threw. */
-  | { status: "error"; results: null; provider: null; fetchedAt: null; served: null; onTime: null; routeHistory: null; listings: null; illustrativeWhy: null; error: unknown };
+  | { status: "error"; results: null; provider: null; fetchedAt: null; served: null; onTime: null; routeHistory: null; listings: null; illustrativeWhy: null; fares: null; error: unknown };
 
 const LOADING: RouteDayState = Object.freeze({
   status: "loading",
@@ -81,6 +85,7 @@ const LOADING: RouteDayState = Object.freeze({
   routeHistory: null,
   listings: null,
   illustrativeWhy: null,
+  fares: null,
 });
 
 /** Settled days kept per session; past this the least recently asked-for days go (a page asks for its days again on its next render). */
@@ -180,6 +185,8 @@ async function load(key: string, day: FlightInput): Promise<void> {
       listings: state.listings,
       illustrative_why: state.illustrativeWhy,
       flights: state.results.options.length,
+      fare_band: fareBandFor(state.fares, Math.max(0, daysBetween(toISODate(new Date()), day.date.trim()))) !== null,
+      recent_fare: state.fares?.recent != null,
     });
   }
 }
@@ -213,6 +220,7 @@ function settle(key: string, day: FlightInput, fetched: DayFetch): RouteDayState
   // The figures are about the airlines and the routes, not the rows: they hold for the illustrative day too.
   const onTime = answer?.onTime ?? null;
   const routeHistory = answer?.routeHistory ?? null;
+  const fares = answer?.fares ?? null;
   if (schedule) {
     try {
       const results = optionsFromSchedule(schedule);
@@ -230,6 +238,7 @@ function settle(key: string, day: FlightInput, fetched: DayFetch): RouteDayState
           routeHistory,
           listings: real ? "real" : "illustrative",
           illustrativeWhy: real ? null : "api_generator",
+          fares,
         };
         return Object.freeze(ready);
       }
@@ -252,6 +261,7 @@ function settle(key: string, day: FlightInput, fetched: DayFetch): RouteDayState
       routeHistory,
       listings: "illustrative",
       illustrativeWhy: why,
+      fares,
     };
     return Object.freeze(ready);
   } catch (error) {
@@ -265,6 +275,7 @@ function settle(key: string, day: FlightInput, fetched: DayFetch): RouteDayState
       routeHistory: null,
       listings: null,
       illustrativeWhy: null,
+      fares: null,
       error,
     };
     return Object.freeze(failed);
@@ -276,6 +287,7 @@ interface DayAnswer {
   schedule: RouteDaySchedule;
   onTime: RouteOnTime | null;
   routeHistory: RouteHistoryDay | null;
+  fares: RouteFares | null;
 }
 
 /** The API's answer, or why there is none. */
@@ -313,9 +325,14 @@ async function fetchSchedule(day: FlightInput): Promise<DayFetch> {
     }
     const body: unknown = await response.json();
     if (!isDayResponse(body)) return { why: "bad_answer" };
-    const { onTime, routeHistory } = body as { onTime?: unknown; routeHistory?: unknown };
+    const { onTime, routeHistory, fares } = body as { onTime?: unknown; routeHistory?: unknown; fares?: unknown };
     return {
-      answer: { schedule: body.schedule, onTime: isRouteOnTime(onTime) ? onTime : null, routeHistory: isRouteHistoryDay(routeHistory) ? routeHistory : null },
+      answer: {
+        schedule: body.schedule,
+        onTime: isRouteOnTime(onTime) ? onTime : null,
+        routeHistory: isRouteHistoryDay(routeHistory) ? routeHistory : null,
+        fares: isRouteFares(fares) ? fares : null,
+      },
     };
   } catch (error) {
     // An abort is the timeout; a body that isn't JSON is a bad answer; anything else is the network.

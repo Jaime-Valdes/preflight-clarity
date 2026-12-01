@@ -33,6 +33,7 @@ import { RatingPill } from "@/components/d/ratings/RatingPill";
 import { RatingRows } from "@/components/d/ratings/RatingRows";
 import { track } from "@/lib/analytics";
 import { useCompareList } from "@/lib/c/compare-store";
+import { DRouteFares } from "@/components/d/fares/DRouteFares";
 import { formatFare } from "@/lib/c/format";
 import { itemId, type CompareItem } from "@/lib/c/model";
 import { onTimeFor } from "@/lib/d/onTime";
@@ -473,6 +474,16 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
                 showFacts={false}
                 compareTone="outline"
                 className="d-flight-fare d-reveal animate-d-rise [animation-delay:120ms]"
+              />
+              {/* What travellers paid on the route and the lowest fare seen lately (real data; the fare above stays illustrative). */}
+              <DRouteFares
+                fares={searchedDay.fares}
+                daysUntil={daysUntil}
+                origin={day.origin}
+                destination={day.destination}
+                placement="flight"
+                flightNumber={flight.flightNumber}
+                className="d-reveal animate-d-rise [animation-delay:160ms]"
               />
             </div>
           </div>

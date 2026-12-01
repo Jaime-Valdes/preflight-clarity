@@ -1,0 +1,123 @@
+# Monthly refresh of version D's fare table from the US DOT's ticket survey (BTS DB1C market files)
+# (docs/REAL_DATA.md, "Status: fares", the refresh).
+#
+# Finds the latest month BTS has published; when it is newer than the committed table's last month, downloads
+# the twelve months ending there (about 1.9 GB each, one at a time, each deleted once counted), rebuilds
+# backend/src/lib/fares/fare-bands.json, runs the checks, and opens a pull request against main. It never
+# pushes to main: merging the pull request is what deploys to production (Vercel).
+# No new month: succeeds with a notice. A failed download or check: the job fails, no pull request.
+#
+# Needs the repository setting Settings → Actions → General → Workflow permissions →
+# "Allow GitHub Actions to create and approve pull requests" to open the pull request.
+
+name: Fares refresh
+
+on:
+  schedule:
+    # BTS has posted a month in the middle of the month after next (Aug 2026 on 17 Nov 2026); try on the 22nd.
+    - cron: "41 8 22 * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: build and check the table, upload it as an artifact, open no pull request"
+        type: boolean
+        default: false
+      force:
+        description: "Rebuild even when the table already ends at BTS's latest month"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: fares-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DRY_RUN: ${{ inputs.dry_run == true }}
+      FORCE: ${{ inputs.force == true }}
+      TABLE: backend/src/lib/fares/fare-bands.json
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        # npm 11.6.1 wrote package-lock.json; see bts-refresh.yml.
+        run: npx --yes npm@11.6.1 ci --no-audit --no-fund
+
+      - name: Download and count the latest twelve months
+        id: build
+        run: |
+          args=(--dir "$RUNNER_TEMP/db1c" --summary "$RUNNER_TEMP/pr-body.md")
+          if [ "$FORCE" = "true" ]; then args+=(--force); fi
+          node --max-old-space-size=6144 node_modules/.bin/tsx backend/scripts/fares/build.ts "${args[@]}"
+
+      - name: Check the table (backend tests)
+        if: steps.build.outputs.status == 'new'
+        run: npm run test -w backend
+
+      - name: Summarise
+        id: summary
+        if: steps.build.outputs.status == 'new'
+        run: |
+          cat "$RUNNER_TEMP/pr-body.md" >> "$GITHUB_STEP_SUMMARY"
+          if git diff --quiet -- "$TABLE"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Fares refresh::The rebuilt table is byte-identical to the committed one; nothing to propose."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --stat -- "$TABLE"
+          fi
+
+      - name: Upload the table (dry run)
+        if: steps.build.outputs.status == 'new' && env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fare-bands-${{ steps.build.outputs.to }}
+          path: |
+            ${{ env.TABLE }}
+            ${{ runner.temp }}/pr-body.md
+          retention-days: 14
+
+      - name: Open the pull request
+        if: steps.build.outputs.status == 'new' && steps.summary.outputs.changed == 'true' && env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ steps.build.outputs.from }}
+          TO: ${{ steps.build.outputs.to }}
+        run: |
+          branch="data/fares-refresh-$TO"
+          open=$(gh pr list --head "$branch" --base main --state open --json url --jq '.[0].url // ""')
+          if [ -n "$open" ]; then
+            echo "::notice title=Fares refresh::Already proposed in $open; nothing to do."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -m "Fare table: US DOT ticket survey (DB1C) $FROM to $TO" -- "$TABLE"
+          git push --force origin "HEAD:refs/heads/$branch"
+          if ! out=$(gh pr create --base main --head "$branch" \
+                --title "Fare table: US DOT ticket survey (DB1C) $FROM to $TO" \
+                --body-file "$RUNNER_TEMP/pr-body.md" 2>&1); then
+            echo "$out"
+            if grep -qi "not permitted to create" <<<"$out"; then
+              echo "::error title=Allow Actions to open pull requests::GitHub refused to let this workflow open the pull request. Turn on Settings → Actions → General → Workflow permissions → \"Allow GitHub Actions to create and approve pull requests\", then re-run this job. The new table is already on branch $branch: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch"
+            else
+              echo "::error title=Fares refresh::Could not open the pull request (see the log above). The new table is on branch $branch."
+            fi
+            exit 1
+          fi
+          echo "::notice title=Fares refresh::Opened $out"

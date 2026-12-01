@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { faresForSchedule } from "../lib/fares/index";
 import { loadRouteDay, validateDayQuery } from "../lib/flights/index";
 import { ProviderError, type RouteDayResponse } from "../lib/flights/types";
 import { onTimeForSchedule } from "../lib/onTime/index";
@@ -15,7 +16,8 @@ export const DAY_CACHE_CONTROL = "public, max-age=600";
  * Public, so the shared per-IP rate limit applies. The answer is the shared RouteDaySchedule plus
  * whether it came from the cache, and the airline on-time figures for the day (`onTime`, the US
  * DOT's) and the route's turbulence history for the day's month (`routeHistory`, NOAA MADIS's
- * airliner readings), both attached on the way out and never cached with the day, so a refreshed
+ * airliner readings) and the day's fares (`fares`: what travellers paid on the route, the US DOT's ticket survey,
+ * and the lowest fare Aviasales users found lately for the day), all attached on the way out and never cached with the day, so a refreshed
  * table shows at once; a client that predates them ignores the fields); a provider that cannot answer is a 502, and a process that has
  * spent its hourly allowance of provider calls a 503 with Retry-After. The app-wide no-store gives
  * way to a short public max-age on success only.
@@ -29,7 +31,15 @@ flights.get("/day", rateLimit, async (c) => {
     c.header("Cache-Control", DAY_CACHE_CONTROL);
     const onTime = onTimeForSchedule(schedule);
     const routeHistory = routeHistoryForSchedule(schedule);
-    return c.json<RouteDayResponse>({ ok: true, schedule, cached, ...(onTime ? { onTime } : {}), ...(routeHistory ? { routeHistory } : {}) });
+    const fares = await faresForSchedule(schedule);
+    return c.json<RouteDayResponse>({
+      ok: true,
+      schedule,
+      cached,
+      ...(onTime ? { onTime } : {}),
+      ...(routeHistory ? { routeHistory } : {}),
+      ...(fares ? { fares } : {}),
+    });
   } catch (err) {
     if (err instanceof ProviderError && err.reason === "budget") {
       console.warn("flights/day:", err.message);

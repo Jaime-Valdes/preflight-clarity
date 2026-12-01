@@ -3,6 +3,7 @@
  * route, the providers and the cache share. The rows and the day are the shared package's
  * (shared/src/schedule.ts), so the browser reads exactly what a provider produced.
  */
+import type { RouteFares } from "@preflight/shared/fares";
 import type { RouteOnTime } from "@preflight/shared/onTime";
 import type { RouteHistoryDay } from "@preflight/shared/routeHistory";
 import type { RouteDaySchedule } from "@preflight/shared/schedule";
@@ -46,7 +47,7 @@ export interface RouteDayQuery {
  * (NOAA MADIS's turbulence history for the day's routes and month) are left out when their table can't be read.
  */
 export type RouteDayResponse =
-  | { ok: true; schedule: RouteDaySchedule; cached: boolean; onTime?: RouteOnTime; routeHistory?: RouteHistoryDay }
+  | { ok: true; schedule: RouteDaySchedule; cached: boolean; onTime?: RouteOnTime; routeHistory?: RouteHistoryDay; fares?: RouteFares }
   | { ok: false; error: string };
 
 /** A route-day as the durable layer keeps it (Supabase `route_days`; route_days.json in development). */

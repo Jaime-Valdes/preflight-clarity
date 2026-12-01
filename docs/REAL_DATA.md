@@ -28,7 +28,7 @@ contracts only. Everything below is built on what a small team can actually sign
 | 6 | Aircraft: fleet-average age per airline and type; the assigned tail, its age and delivery year a day out | **AeroDataBox** aircraft-by-registration and fleet endpoints; **FAA registry** (US tails, free); airline 10-K fleet tables | Included in the AeroDataBox plan; FAA registry is a free weekly download. | Fleet ages recomputed within the 7-day cache window unless on a higher plan. |
 | 6 | Seat pitch, width, layout, seat count | A hand-maintained table per airline and subfleet from the airlines' own aircraft pages (about 150 rows), seatmaps.com later | Free (manual) or quote. | No free machine-readable source exists; SeatGuru is stale and unlicensed. |
 | 7 | Day of travel: gate, terminal, revised and actual times, delays | **AeroDataBox** flight status; **FAA NAS status** for airport-wide delays | Ultra $37.50–40/month covers about 25,000 status calls. | Gates appear hours before departure; keep "posted on the day". |
-| — | Fares | None legitimately self-service for a comparison tool: Duffel bans metasearch use; Google Flights via SerpApi is scraped | — | Keep fares illustrative and say so, or show BTS DB1B "typical fare" bands (domestic, quarterly). Live fares need a booking partnership. US DOT rules: a displayed fare must be the full price at the moment shown. |
+| — | Fares | No live per-flight source is legitimately self-service for a comparison tool: Duffel bans metasearch use; Google Flights via SerpApi is scraped. Built 2026-11-30 (see "Status: fares"): what travellers paid per route from the US DOT's ticket survey (BTS DB1C, monthly), and the lowest fare seen lately for the day from the Aviasales Data API (Travelpayouts, affiliate) | Free (BTS public domain; Travelpayouts free for partners) | The flights' own prices stay illustrative. Live fares need a booking partnership. US DOT rules: a displayed fare must be the full price at the moment shown, so neither real figure is presented as a current price. |
 | — | Open seats and recommended seats "open right now" | Not obtainable without a booking API | — | Show the smoothest rows from the layout only; point to the airline's seat map. |
 | — | Cabin-crew rating from passenger reviews | Not licensable (Skytrax terms) | — | Drop. |
 
@@ -87,6 +87,52 @@ Fares and seat availability wait for a business decision (booking partner) and s
 - Open-Meteo: attribution; paid plan once commercial.
 - Fares (if ever shown as real): full price at the moment shown, code-share operator named on the first
   screen, quoted-at time visible.
+
+## Status (2026-11-30): fares
+
+Version D shows two real fare figures beside the flights. The flights' own prices stay illustrative (the generator's,
+labelled so): no source gives a legitimate live price per flight to a comparison site (see the table above).
+
+**What travellers paid** (`backend/scripts/fares`, `shared/src/fares.ts`, `backend/src/lib/fares/fare-bands.json`).
+- Source: the US DOT's Origin and Destination Survey, market file. In 2025 BTS replaced the quarterly 10% DB1B with
+  the monthly 40% DB1C (OD40 program; DB1B stops at 2025 Q2). Files are linked from
+  https://www.bts.gov/topics/airlines-and-airports/origin-and-destination-survey-data-market (about 1.9 GB zipped a
+  month, a zipped CSV inside; Aug 2026 was posted 17 Nov 2026). Public domain.
+- Method: one row per passenger and one-way market (a round trip's amount is split between its two markets), taxes
+  included. Counted: `Nonstop = 1`, both airports among the catalogue's 86 US airports, `MktAmount` of $25 or more
+  (below that the ticket is an award: about 11% of nonstop rows are $5.60 and the like), purchase window
+  21AP/21UP, 2290 or 91UP (BTS's three), month of travel from `SchFlYear`/`SchFlMonth` within the table's twelve
+  months. $5 histograms per directional route × window × travel month; the table keeps the 25th, 50th and 75th
+  percentiles and the ticket count per cell, for each window over the year, each window by month, and all tickets.
+  Cells under 40 tickets are dropped. The survey has no cabin field, so premium seats are in it: the page shows the
+  middle half, never a minimum.
+- First build (2026-11-30): travel Sep 2025–Aug 2026, 134.0 million nonstop tickets counted (16.9 million award
+  tickets left out), 3,956 routes, 3,763 with a band in all three windows; 2.5 MB (0.9 MB gzipped). JFK→LAX:
+  within 21 days $302–$392–$586, 22–90 days $179–$252–$372, 91+ days $177–$231–$338.
+- The page picks the window from the days to departure and the cell for the day's month of travel when it has 40
+  tickets, else the window over the year ("US DOT ticket survey, December 2025" or "…, Sep 2025–Aug 2026").
+- Against the illustrative fares: on 20 sample routes the generator's median for the day was 0.91× the survey's
+  median (10th–90th percentile 0.64–1.18×), so the flights' prices were left as they are.
+- Refresh: `.github/workflows/fares-refresh.yml`, the 22nd of each month: when BTS has a month newer than the table's
+  last, it rebuilds the twelve months ending there (about 30 minutes) and opens a pull request.
+
+**The lowest fare seen lately for the day** (`backend/src/lib/fares/aviasales.ts`).
+- Source: the Aviasales Data API through Travelpayouts (`/aviasales/v3/prices_for_dates`), free for partners: a cache
+  of the cheapest fare Aviasales users' searches found per route and day, kept 2 to 7 days. The Search API (live
+  prices) needs 50,000 monthly users.
+- One request per route and month (`departure_at=YYYY-MM`, `direct=true`, `one_way=true`, `market=us`) returns one
+  fare per day; kept three hours per process (a failure ten minutes), 2.5 s timeout.
+- Coverage measured on 25 US routes (2026-11-30): about 25% of route-days 1–5 weeks out had a fare (JFK–LAX every
+  day; most routes 2–8 days a month; SLC–SAN, PDX–SJC, BWI–MCO none), about 4% two to three months out.
+- Shown as "seen on Aviasales Nov 29: $161 on AA 117", never as a current price, with "Check fares on Aviasales":
+  the result's own link, or the day's search, with our partner marker (an affiliate link: `rel="sponsored"`, and
+  "We may earn a commission" beside it).
+- Keys: `TRAVELPAYOUTS_TOKEN` (header only, never logged) and `TRAVELPAYOUTS_MARKER` in the backend's environment
+  (local `backend/.env`; production: the backend Vercel project). Without them the API sends the bands only.
+
+**On the page** (`frontend/components/d/fares/DRouteFares.tsx`): a two-line strip above the results list and a "What
+this route costs" card under the fare on a flight page. Events: `d_fare_link`; `d_day_loaded` carries `fare_band` and
+`recent_fare` (docs/ANALYTICS.md).
 
 ## Status (2026-11-27): route history from MADIS (cruise, US routes)
 

@@ -14,7 +14,9 @@
  * the bundled table, the lookup a route-day carries, and GET /flights/day's `onTime`. The route history
  * (docs/REAL_DATA.md, "Status: route history from MADIS"): the NetCDF reader and the hourly extract on a
  * tiny file, the flight analysis on made-up tracks, the month checks and the table build, the month
- * planner, the bundled table, the lookup, and GET /flights/day's `routeHistory`.
+ * planner, the bundled table, the lookup, and GET /flights/day's `routeHistory`. The fares (docs/REAL_DATA.md,
+ * "Status: fares"): the ticket-survey count and its percentiles, the band lookup, the Aviasales answer's reading,
+ * its cache over a fetch double, the bundled table, and GET /flights/day's `fares`. Never a live Travelpayouts call.
  */
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
@@ -93,6 +95,21 @@ import { currentProvider, providerName, routeDayCache, validateDayQuery } from "
 import { ProviderError, ROUTE_DAY_MAX_AGE_MS, ROUTE_DAY_TTL_MS, type RouteDayStore, type ScheduleProvider } from "../src/lib/flights/types";
 import { ON_TIME_TABLE, onTimeForSchedule } from "../src/lib/onTime/index";
 import { ROUTE_HISTORY_TABLE, routeHistoryForSchedule } from "../src/lib/routeHistory/index";
+import { AviasalesFares, aviasalesSearchLink, lowestByDay } from "../src/lib/fares/aviasales";
+import { FARE_TABLE, faresForSchedule } from "../src/lib/fares/index";
+import { FareCounter, cellOf } from "./fares/db1c";
+import {
+  FARE_ROW_LENGTH,
+  MIN_TICKETS,
+  fareBandFor,
+  fareBandSource,
+  fareCellIndex,
+  fareWindowFor,
+  isRouteFares,
+  routeFares,
+  type FareCell,
+  type FareTable,
+} from "@preflight/shared/fares";
 import { createFileStore, D_FEEDBACK_FILE, ROUTE_DAYS_FILE, SIGNUPS_FILE } from "../src/lib/store/file";
 import { aggregateCsv, isOnTime, OnTimeAggregator, parseCsvLine } from "./bts/aggregate";
 import { listZip, openZipCsv } from "./bts/zip";
@@ -2831,6 +2848,11 @@ group("routes: flights", () => {
     assert.equal(isRouteHistoryDay(body.routeHistory), true);
     assert.deepEqual(body.routeHistory, routeHistoryForSchedule(body.schedule));
     assert.deepEqual(again.routeHistory, body.routeHistory);
+    // And the fares: the bundled table's bands for the route (no Aviasales keys in the tests: no recent fare, no link).
+    assert.equal(isRouteFares(body.fares), true);
+    assert.deepEqual(body.fares, await faresForSchedule(body.schedule));
+    assert.equal(body.fares?.recent, null);
+    assert.equal(body.fares?.search, null);
     const raw = JSON.parse(await readFile(join(tempDir, "routes", ROUTE_DAYS_FILE), "utf8"));
     assert.deepEqual(Object.keys(raw), [`JFK-LAX|${day}|generator`]);
     assert.deepEqual(raw[`JFK-LAX|${day}|generator`].payload, body.schedule);
@@ -3291,6 +3313,228 @@ group("route history: the lookup", () => {
   });
 });
 
+// ── Fares (US DOT ticket survey, Aviasales) ─────────────────────────────────
+
+const DB1C_HEADER =
+  "ItinID,MktID,MktCoupons,SchFlYear,SchFlMonth,Origin,Dest,Passengers,MktAmount,PurchaseWindowGroup,Nonstop";
+function db1cLine(origin: string, dest: string, amount: number, window = "2290", month = "2026-01", nonstop = "1"): string {
+  const [y, m] = month.split("-");
+  return `1,1,1,${y},${Number(m)},${origin},${dest},1.00,${amount.toFixed(2)},${window},${nonstop}`;
+}
+
+/** A made-up table: JFK-LAX with a January cell for 22–90 days, the year's three windows; BOS-DCA thin. */
+function madeUpFareTable(): FareTable {
+  const row: Array<FareCell | 0> = new Array(FARE_ROW_LENGTH).fill(0);
+  row[fareCellIndex(null, null)] = [900, 200, 300, 450];
+  row[fareCellIndex(0, null)] = [300, 350, 450, 640];
+  row[fareCellIndex(1, null)] = [400, 220, 290, 380];
+  row[fareCellIndex(2, null)] = [200, 180, 230, 310];
+  row[fareCellIndex(1, 1)] = [120, 160, 210, 270];
+  row[fareCellIndex(0, 1)] = [MIN_TICKETS - 1, 1, 2, 3];
+  const thin: Array<FareCell | 0> = new Array(FARE_ROW_LENGTH).fill(0);
+  thin[fareCellIndex(1, null)] = [MIN_TICKETS - 1, 100, 120, 140];
+  return { source: "bts-db1c", from: "2025-09", to: "2026-08", minFare: 25, routes: { "JFK-LAX": row, "BOS-DCA": thin } };
+}
+
+group("fares", () => {
+  test("FareCounter: nonstop tickets between catalogue airports in the period, by route, window and month; award tickets out", () => {
+    const counter = new FareCounter(new Set(["JFK", "LAX", "BOS"]), "2025-09", "2026-08");
+    counter.header(DB1C_HEADER);
+    for (let i = 0; i < 100; i++) counter.add(db1cLine("JFK", "LAX", 200 + 2 * i));
+    counter.add(db1cLine("JFK", "LAX", 5.6)); // award
+    counter.add(db1cLine("JFK", "LAX", 300, "2290", "2026-01", "0")); // one stop
+    counter.add(db1cLine("JFK", "SFO", 300)); // SFO not in the set
+    counter.add(db1cLine("JFK", "LAX", 300, "2290", "2026-09")); // after the period
+    counter.add(db1cLine("JFK", "LAX", 300, "Null")); // no window
+    counter.add(db1cLine("JFK", "LAX", 900, "21UP")); // the misspelt window: within 21 days
+    counter.add(db1cLine("LAX", "JFK", 3000, "91UP", "2025-12"));
+    assert.equal(counter.stats.rows, 107);
+    assert.equal(counter.stats.counted, 102);
+    assert.equal(counter.stats.award, 1);
+    assert.equal(counter.stats.outside, 1);
+    const table = counter.table();
+    assert.deepEqual(Object.keys(table.routes), ["JFK-LAX"], "LAX-JFK's one ticket is too few: the route is dropped");
+    const row = table.routes["JFK-LAX"]!;
+    assert.equal(row.length, FARE_ROW_LENGTH);
+    const jan = row[fareCellIndex(1, 1)] as FareCell;
+    assert.equal(jan[0], 100);
+    // Fares 200, 202, … 398: the middle half 250–350, the median about 300 (bins of $5).
+    assert.ok(Math.abs(jan[1] - 250) <= 5 && Math.abs(jan[2] - 300) <= 5 && Math.abs(jan[3] - 350) <= 5, String(jan));
+    assert.deepEqual(row[fareCellIndex(1, null)], jan, "one month: the year's window cell is the month's");
+    assert.equal(row[fareCellIndex(0, 1)], 0, "one ticket within 21 days: too few, so 0");
+    assert.equal((row[fareCellIndex(null, null)] as FareCell)[0], 101);
+    assert.equal(row[fareCellIndex(2, 1)], 0);
+    // Above $2,500 reads as $2,500.
+    const high = new Uint32Array(501);
+    high[500] = 3;
+    assert.deepEqual(cellOf(high), [3, 2500, 2500, 2500]);
+    assert.throws(() => new FareCounter(new Set(), "2025-09", "2026-08").add(db1cLine("JFK", "LAX", 300)), /before the header/);
+    assert.throws(() => new FareCounter(new Set(), "2025-09", "2026-08").header("ItinID,Origin"), /no Dest column/);
+  });
+
+  test("cellOf: tickets and the 25th, 50th and 75th percentiles, linear within a $5 bin", () => {
+    const h = new Uint32Array(501);
+    h[20] = 10; // $100–105
+    h[40] = 10; // $200–205
+    h[60] = 20; // $300–305
+    assert.deepEqual(cellOf(h), [40, 105, 205, 303]);
+  });
+
+  test("fareWindowFor and routeFares: BTS's windows; the month's cell with enough tickets, else the year's; null routes", () => {
+    assert.deepEqual([0, 21, 22, 90, 91, 300].map(fareWindowFor), [0, 0, 1, 1, 2, 2]);
+    const table = madeUpFareTable();
+    const jan = routeFares(table, "jfk", "lax", 1)!;
+    assert.equal(isRouteFares(jan), true);
+    assert.deepEqual(jan.windows[1], { tickets: 120, low: 160, median: 210, high: 270, scope: "month" });
+    assert.deepEqual(jan.windows[0], { tickets: 300, low: 350, median: 450, high: 640, scope: "year" }, "the month is thin: the year");
+    assert.equal(jan.windows[2]?.scope, "year");
+    assert.equal(fareBandFor(jan, 30)?.median, 210);
+    assert.equal(fareBandFor(jan, 5)?.median, 450);
+    assert.equal(fareBandFor(null, 30), null);
+    assert.equal(fareBandSource(jan, jan.windows[1]!), "US DOT ticket survey, January 2026");
+    assert.equal(fareBandSource(routeFares(table, "JFK", "LAX", 10)!, jan.windows[1]!), "US DOT ticket survey, October 2025");
+    assert.equal(fareBandSource(jan, jan.windows[0]!), "US DOT ticket survey, Sep 2025–Aug 2026");
+    assert.equal(routeFares(table, "LAX", "JFK", 1), null, "no such route");
+    assert.equal(routeFares(table, "BOS", "DCA", 1), null, "too few tickets anywhere");
+    assert.equal(routeFares(table, "JFK", "LAX", 13), null);
+    assert.equal(isRouteFares({ ...jan, windows: [null, null] }), false);
+    assert.equal(isRouteFares({ ...jan, recent: { price: 100, airline: "AA", flightNumber: "1", departure: "x", foundOn: null, link: "javascript:x" } }), false);
+    assert.equal(isRouteFares({ ...jan, search: "http://example.com" }), false);
+  });
+
+  test("lowestByDay and aviasalesSearchLink: the route's own nonstops, the lowest a day, when found, the marker on the link", () => {
+    const row = (o: string, d: string, price: number, at: string, extra: Record<string, unknown> = {}) => ({
+      origin_airport: o,
+      destination_airport: d,
+      price,
+      airline: "AA",
+      flight_number: 117,
+      departure_at: at,
+      transfers: 0,
+      link: "/search/JFK0512LAX1?t=x&search_date=29112026&expected_price=161",
+      ...extra,
+    });
+    const days = lowestByDay(
+      [
+        row("JFK", "LAX", 200, "2026-12-05T08:00:00-05:00"),
+        row("JFK", "LAX", 161, "2026-12-05T18:31:00-05:00"),
+        row("EWR", "LAX", 99, "2026-12-05T07:00:00-05:00"),
+        row("JFK", "LAX", 50, "2026-12-06T07:00:00-05:00", { transfers: 1 }),
+        row("JFK", "LAX", 80, "2026-12-07T07:00:00-05:00", { link: "https://elsewhere.example/x" }),
+        row("JFK", "LAX", 0, "2026-12-08T07:00:00-05:00"),
+        null,
+      ],
+      "JFK",
+      "LAX",
+      "123456",
+    );
+    assert.deepEqual([...days.keys()], ["2026-12-05"]);
+    assert.deepEqual(days.get("2026-12-05"), {
+      price: 161,
+      airline: "AA",
+      flightNumber: "117",
+      departure: "2026-12-05T18:31",
+      foundOn: "2026-11-29",
+      link: "https://www.aviasales.com/search/JFK0512LAX1?t=x&search_date=29112026&expected_price=161&marker=123456",
+    });
+    assert.equal(lowestByDay("nope", "JFK", "LAX", null).size, 0);
+    assert.equal(aviasalesSearchLink("JFK", "LAX", "2026-12-05", "123456"), "https://www.aviasales.com/search/JFK0512LAX1?marker=123456");
+    assert.equal(aviasalesSearchLink("JFK", "LAX", "2026-12-05", null), "https://www.aviasales.com/search/JFK0512LAX1");
+    assert.equal(aviasalesSearchLink("jfk", "LAX", "2026-12-05", null), null);
+  });
+
+  test("AviasalesFares: one request per route and month, kept for hours; a failure kept briefly; no token, no request", async () => {
+    let now = 1_000_000;
+    const asked: string[] = [];
+    let fail = false;
+    const fetchDouble = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      asked.push(url);
+      assert.equal((init?.headers as Record<string, string>)["X-Access-Token"], "t0ken");
+      if (fail) return new Response("no", { status: 500 });
+      return Response.json({
+        success: true,
+        data: [
+          { origin_airport: "JFK", destination_airport: "LAX", price: 161, airline: "AA", flight_number: "117", departure_at: "2026-12-05T18:31:00-05:00", transfers: 0, link: "/search/JFK0512LAX1?search_date=29112026" },
+        ],
+      });
+    }) as typeof fetch;
+    const fares = new AviasalesFares(() => ({ token: "t0ken", marker: "42" }), { fetch: fetchDouble, now: () => now });
+    assert.equal((await fares.lowestFor("JFK", "LAX", "2026-12-05"))?.price, 161);
+    assert.equal(await fares.lowestFor("JFK", "LAX", "2026-12-06"), null);
+    assert.equal(asked.length, 1, "the month's answer serves every day of it");
+    assert.match(asked[0]!, /departure_at=2026-12&/);
+    assert.match(asked[0]!, /direct=true/);
+    assert.doesNotMatch(asked[0]!, /t0ken/, "the token travels in the header, not the URL");
+    now += 4 * 60 * 60_000;
+    fail = true;
+    const quiet = console.warn;
+    console.warn = () => {};
+    try {
+      assert.equal(await fares.lowestFor("JFK", "LAX", "2026-12-05"), null, "after the cache: asked again, and it failed");
+      assert.equal(asked.length, 2);
+      fail = false;
+      assert.equal(await fares.lowestFor("JFK", "LAX", "2026-12-05"), null, "the failure is kept briefly");
+      assert.equal(asked.length, 2);
+      now += 11 * 60_000;
+      assert.equal((await fares.lowestFor("JFK", "LAX", "2026-12-05"))?.price, 161);
+      assert.equal(asked.length, 3);
+    } finally {
+      console.warn = quiet;
+    }
+    assert.equal(fares.searchLink("JFK", "LAX", "2026-12-05"), "https://www.aviasales.com/search/JFK0512LAX1?marker=42");
+    const none = new AviasalesFares(() => null, { fetch: fetchDouble });
+    assert.equal(await none.lowestFor("JFK", "LAX", "2026-12-05"), null);
+    assert.equal(none.searchLink("JFK", "LAX", "2026-12-05"), null);
+    assert.equal(asked.length, 3);
+  });
+
+  test("faresForSchedule: the table's bands with the day's recent fare and link; the recent fare alone; nothing → undefined", async () => {
+    const schedule = generatedSchedule({ origin: "JFK", destination: "LAX", date: "2027-01-15" }, FETCHED_AT);
+    const recent = { price: 161, airline: "AA", flightNumber: "117", departure: "2027-01-15T18:31", foundOn: null, link: "https://www.aviasales.com/search/x" };
+    const source = { lowestFor: async () => recent, searchLink: () => "https://www.aviasales.com/search/JFK1501LAX1" };
+    const day = (await faresForSchedule(schedule, madeUpFareTable(), source))!;
+    assert.equal(isRouteFares(day), true);
+    assert.equal(day.windows[1]?.scope, "month");
+    assert.deepEqual(day.recent, recent);
+    assert.equal(day.search, "https://www.aviasales.com/search/JFK1501LAX1");
+    const other = generatedSchedule({ origin: "LAX", destination: "JFK", date: "2027-01-15" }, FETCHED_AT);
+    const alone = (await faresForSchedule(other, madeUpFareTable(), source))!;
+    assert.deepEqual(alone.windows, [null, null, null]);
+    assert.equal(alone.recent?.price, 161);
+    const nothing = { lowestFor: async () => null, searchLink: () => null };
+    assert.equal(await faresForSchedule(other, madeUpFareTable(), nothing), undefined);
+    const throwing = { lowestFor: async () => { throw new Error("down"); }, searchLink: () => null };
+    const quiet = console.warn;
+    console.warn = () => {};
+    try {
+      assert.equal((await faresForSchedule(schedule, madeUpFareTable(), throwing))?.recent, null);
+    } finally {
+      console.warn = quiet;
+    }
+  });
+
+  test("the bundled table: twelve months, catalogue routes, every row FARE_ROW_LENGTH cells, JFK-LAX in every window", () => {
+    assert.equal(FARE_TABLE.source, "bts-db1c");
+    const [fy, fm] = FARE_TABLE.from.split("-").map(Number) as [number, number];
+    const [ty, tm] = FARE_TABLE.to.split("-").map(Number) as [number, number];
+    assert.equal((ty - fy) * 12 + (tm - fm) + 1, 12);
+    const routes = Object.keys(FARE_TABLE.routes);
+    assert.ok(routes.length >= 1000, `${routes.length} routes`);
+    for (const route of routes) {
+      assert.match(route, /^[A-Z]{3}-[A-Z]{3}$/);
+      const row = FARE_TABLE.routes[route]!;
+      assert.equal(row.length, FARE_ROW_LENGTH);
+      for (const cell of row) if (cell) assert.ok(cell[0] > 0 && cell[1] <= cell[2] && cell[2] <= cell[3], `${route} ${String(cell)}`);
+    }
+    for (let month = 1; month <= 12; month++) {
+      const fares = routeFares(FARE_TABLE, "JFK", "LAX", month)!;
+      assert.ok(fares.windows.every((b) => b && b.scope === "month"), `JFK-LAX month ${month}`);
+      assert.ok(fares.windows[0]!.median > fares.windows[2]!.median, "booking late costs more on JFK-LAX");
+    }
+  });
+});
+
 // ── Routes: no storage ──────────────────────────────────────────────────────
 
 group("routes: no storage", () => {
@@ -3346,6 +3590,8 @@ async function main(): Promise<void> {
     for (const name of ["FLIGHT_PROVIDER", "AERODATABOX_API_KEY", "AERODATABOX_HOST", "FLIGHT_PROVIDER_ROUTE_DAYS_PER_HOUR"]) {
       delete process.env[name];
     }
+    // Nor a live Travelpayouts call.
+    for (const name of ["TRAVELPAYOUTS_TOKEN", "TRAVELPAYOUTS_MARKER"]) delete process.env[name];
     ({ app } = await import("../src/app"));
 
     const failed = await run();
