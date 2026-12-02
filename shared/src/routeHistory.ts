@@ -72,10 +72,21 @@ export interface RouteHistoryTable {
   weather?: Record<string, ReadonlyArray<readonly number[] | null>>;
 }
 
-/** A route's month is shown from this many flights; below it the neighbouring months are added, and below it again there is none. */
-export const MIN_FLIGHTS = 30;
-/** A time-of-day window needs this many flights to be compared or to shift a rating. */
-export const MIN_WINDOW_FLIGHTS = 30;
+/**
+ * The one minimum sample for any turbulence figure on the page (docs/ITERATION_3.md, "Follow-up"): below this many
+ * flights no share is printed anywhere (the Why? panels, the route summary's numbers, the rating sheets, the flight
+ * page's turbulence section), only words. Calling two times of day different asks more (DIFF_MIN_FLIGHTS).
+ */
+export const MIN_SAMPLE = 30;
+/** A route's month is shown from MIN_SAMPLE flights; below it the neighbouring months are added, and below it again there is none. */
+export const MIN_FLIGHTS = MIN_SAMPLE;
+/** A time-of-day window's share is printed from MIN_SAMPLE flights. */
+export const MIN_WINDOW_FLIGHTS = MIN_SAMPLE;
+
+/** Whether a figure from `flights` flights may be printed. */
+export function enoughToShow(flights: number): boolean {
+  return flights >= MIN_SAMPLE;
+}
 /** "Where bumps come" needs this many flights that were not smooth. */
 const MIN_BUMPY_FLIGHTS = 15;
 /** …and one third of the route holding at least this share of them; otherwise they are spread along it. */
@@ -88,8 +99,13 @@ export type BumpWhere = "early" | "middle" | "late" | "spread";
 export interface WindowFigure {
   window: TimeWindow;
   flights: number;
-  /** One decimal. */
+  /** One decimal: completely smooth, not a single bump. */
   smoothPct: number;
+  /**
+   * One decimal: no more than light bumps. At airports only (takeoffs and landings); the route table keeps the
+   * cruise's windows as flights and smooth alone, so a cruise window has none.
+   */
+  calmPct?: number;
 }
 
 /** A route's measured history for one direction and the day's month (or its neighbours). */
@@ -123,7 +139,7 @@ export interface EndFigures {
   calmPct: number;
   /** By the local time of the takeoff (departures) or the landing (arrivals), in WINDOWS order. */
   windows: WindowFigure[];
-  /** The window clearly smoother than the rest of the day, or null. */
+  /** The window clearly calmer (no more than light bumps) than the rest of the day, or null. */
   calmest: TimeWindow | null;
 }
 
@@ -206,7 +222,7 @@ function calmestOf(byWindow: ReadonlyArray<readonly [number, number]>): TimeWind
 }
 
 /**
- * When a time of day really differs (docs/ITERATION_3.md): at least DIFF_MIN_PP points apart, at least
+ * When a time of day really differs (docs/ITERATION_3.md), on the share with no more than light bumps: at least DIFF_MIN_PP points apart, at least
  * DIFF_MIN_FLIGHTS flights on each side, and a two-proportion test at 95% (|z| ≥ DIFF_Z). Below that the
  * times are "about the same": one December of readings, flights on the same stormy day are not independent.
  */
@@ -217,10 +233,10 @@ export const DIFF_Z = 1.96;
 /** One time of day against others: its share and flights, the others' pooled share and flights, and the verdict. */
 export interface WindowContrast {
   window: TimeWindow;
-  /** One decimal. */
+  /** One decimal: no more than light bumps. */
   mine: number;
   flights: number;
-  /** One decimal: the other windows pooled. */
+  /** One decimal: the other windows pooled, no more than light bumps. */
   rest: number;
   restFlights: number;
   /** 1: clearly smoother, -1: clearly less smooth, 0: about the same (or too few flights to say). */
@@ -235,17 +251,18 @@ export interface WindowContrast {
  */
 export function contrastWindow(windows: readonly WindowFigure[], index: number, others?: Iterable<number>): WindowContrast | null {
   const mine = windows[index];
-  if (!mine) return null;
+  // On the figure the page leads with, no more than light bumps: the airports' windows have it, the cruise's do not.
+  if (!mine || mine.calmPct === undefined) return null;
   const pool = others ? [...new Set(others)] : windows.map((_, i) => i);
   let n = 0;
   let s = 0;
   for (const i of pool) {
-    if (i === index || !windows[i]) continue;
+    if (i === index || !windows[i] || windows[i].calmPct === undefined) continue;
     n += windows[i].flights;
-    s += (windows[i].flights * windows[i].smoothPct) / 100;
+    s += (windows[i].flights * windows[i].calmPct!) / 100;
   }
   if (n === 0) return null;
-  const p1 = mine.smoothPct / 100;
+  const p1 = mine.calmPct / 100;
   const p2 = s / n;
   const gap = (p1 - p2) * 100;
   const p = (mine.flights * p1 + s) / (mine.flights + n);
@@ -255,7 +272,7 @@ export function contrastWindow(windows: readonly WindowFigure[], index: number, 
     Math.abs(gap) < DIFF_MIN_PP ? "close" : mine.flights < DIFF_MIN_FLIGHTS || n < DIFF_MIN_FLIGHTS ? "few" : Math.abs(z) < DIFF_Z ? "chance" : null;
   return {
     window: mine.window,
-    mine: mine.smoothPct,
+    mine: mine.calmPct,
     flights: mine.flights,
     rest: Math.round(p2 * 1000) / 10,
     restFlights: n,
@@ -318,8 +335,9 @@ function endFigures(cells: readonly number[], base: number): EndFigures | null {
     flights,
     smoothPct: pct(byWindow.reduce((s, w) => s + w[1], 0), flights),
     calmPct: pct(byWindow.reduce((s, w) => s + w[2], 0), flights),
-    windows: WINDOWS.map((window, w) => ({ window, flights: byWindow[w][0], smoothPct: pct(byWindow[w][1], byWindow[w][0]) })),
-    calmest: calmestOf(byWindow.map(([n, sm]) => [n, sm] as const)),
+    windows: WINDOWS.map((window, w) => ({ window, flights: byWindow[w][0], smoothPct: pct(byWindow[w][1], byWindow[w][0]), calmPct: pct(byWindow[w][2], byWindow[w][0]) })),
+    // On the figure the page leads with (no more than light bumps), like every comparison.
+    calmest: calmestOf(byWindow.map(([n, , calm]) => [n, calm] as const)),
   };
 }
 
@@ -435,7 +453,15 @@ function isWindows(v: unknown): boolean {
   return (
     Array.isArray(v) &&
     v.length === WINDOWS.length &&
-    v.every((w, i) => !!w && typeof w === "object" && (w as WindowFigure).window === WINDOWS[i] && isNum((w as WindowFigure).flights) && isPct((w as WindowFigure).smoothPct))
+    v.every(
+      (w, i) =>
+        !!w &&
+        typeof w === "object" &&
+        (w as WindowFigure).window === WINDOWS[i] &&
+        isNum((w as WindowFigure).flights) &&
+        isPct((w as WindowFigure).smoothPct) &&
+        ((w as WindowFigure).calmPct === undefined || isPct((w as WindowFigure).calmPct)),
+    )
   );
 }
 
@@ -541,12 +567,15 @@ export function routeHistorySource(day: Pick<RouteHistoryDay, "from" | "to">): s
 
 /** What "smooth" means, for the detail sheet. */
 export const SMOOTH_DEFINITION =
-  "A smooth cruise: the plane’s own turbulence readings stayed at the level ICAO, the international aviation body, counts as no turbulence. " +
+  "No more than light bumps: none of the plane’s own turbulence readings reached the level ICAO, the international aviation body, calls moderate. " +
+  "Completely smooth: not a single bump, every reading at the level ICAO counts as no turbulence. " +
+  "The cruise words follow the completely smooth share: 92% or more Very smooth, 85% Smooth, 78% Moderate, 71% Slightly bumpy, below that Bumpy. " +
   "Flights along this route: its own trips, plus other flights that cruised along at least half of its path.";
 
 /** What a smooth takeoff or landing means, for the detail sheet. */
 export const TAKEOFF_LANDING_DEFINITION =
-  "A smooth takeoff or landing: the plane’s own turbulence readings within 30 nautical miles of the airport, below about 15,000 feet, stayed at the level ICAO counts as no turbulence. " +
+  "Takeoffs and landings: the plane’s own turbulence readings within 30 nautical miles of the airport, below about 15,000 feet. No more than light bumps: none reached the level ICAO calls moderate; completely smooth: not a single bump. " +
+  "The first and last few minutes are bumpier than the cruise on almost every flight, so these words are set against US airports rather than against the cruise: the chance both ends are completely smooth, cut so about a fifth of US flights are Very smooth. " +
   "Readings usually start a little after takeoff and run until shortly before touchdown.";
 
 /** The source line with the weather reports added, when the rating used them. */

@@ -15,7 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import { getAirport } from "@preflight/shared/airports";
-import { compareDay, shownDifferences } from "@preflight/shared/dayCompare";
+import { compareDay, shownDifferences, smoothestWhy } from "@preflight/shared/dayCompare";
 import { CATEGORY_LABELS, orderByPriorities, type Rating } from "@preflight/shared/ratings";
 import type { FlightOption, SearchResults as DayResults } from "@preflight/shared/search";
 import { availabilityAt, daysToDeparture, hasLeft } from "@/components/c/common/availability";
@@ -202,6 +202,7 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
   // flight page and the choice event use, so it never moves as filters come and go.
   const cheapest = useMemo(() => cheapestFare(options, daysUntil), [options, daysUntil]);
   const smoothest = useMemo(() => smoothestForYou(shown, dayCompare, order), [shown, dayCompare, order]);
+  const shownKeys = useMemo(() => shown.map((o) => o.key), [shown]);
   const filterCount = dActiveFilterCount(view);
   const total = options.length;
   // No flights this day: is it the day, or does nobody fly this route nonstop at all? A provider that
@@ -468,6 +469,7 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
                           ratings={orderByPriorities(ratings.get(option.key) ?? NO_RATINGS, order)}
                           comparison={dayCompare.byKey.get(option.key)}
                           differences={shownDifferences(dayCompare.byKey.get(option.key), order)}
+                          smoothestWhy={smoothest.has(option.key) ? smoothestWhy(option.key, shownKeys, dayCompare, order, priorities.chosen) : null}
                           cheapest={cheapest}
                           smoothestForYou={smoothest.has(option.key)}
                           chosen={priorities.chosen}

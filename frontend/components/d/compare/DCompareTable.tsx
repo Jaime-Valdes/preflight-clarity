@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode }
 import { displayAircraftName } from "@preflight/shared/aircraft";
 import { addDays, formatDuration, formatTime12 } from "@preflight/shared/dates";
 import { onTimeDetail, onTimeMissing, onTimeSource } from "@preflight/shared/onTime";
-import { forYouScore, rateFlight, type Rating, type RatingCategory } from "@preflight/shared/ratings";
+import { aircraftClass, aircraftClassLabel, forYouScore, rateFlight, type Rating, type RatingCategory } from "@preflight/shared/ratings";
 import { fareAt, type FlightOption } from "@preflight/shared/search";
 import { AirlineMark } from "@/components/c/common/AirlineMark";
 import { hasLeft } from "@/components/c/common/availability";
@@ -415,7 +415,7 @@ export function DCompareTable({ columns, names, onRemove }: CompareTableProps) {
                         <td key={c.id} className={cn(CELL, "align-top")}>
                           {rating && isFlightColumn(c) ? (
                             <>
-                              {/* The row names the category, so the tile carries the tier alone ("Smooth", "Large jet"). In a
+                              {/* The row names the category, so the tile carries the tier alone ("Smooth", "Wide-body jet"). In a
                                   108 px phone column the words wrap between themselves, never inside one, and the chevron
                                   makes way for them below 400 px. */}
                               <RatingButton
@@ -468,9 +468,9 @@ export function DCompareTable({ columns, names, onRemove }: CompareTableProps) {
                   sub={c.flight.aircraft.listedAs ? `Scheduled aircraft · facts for a similar type, the ${c.flight.aircraft.fullName}` : c.avail.airframe ? "Assigned aircraft · can change" : "Scheduled aircraft"}
                 />
               ))}
-              {row("Size", (c) => (
+              {row("Type", (c) => (
                 <Value
-                  main={ratingOf(c, "aircraft")?.label ?? (c.flight.aircraft.bodyType === "wide" ? "Large jet" : "Jet")}
+                  main={ratingOf(c, "aircraft")?.label ?? aircraftClassLabel(aircraftClass(c.flight.aircraft))}
                   sub={`${c.flight.aircraft.bodyType === "wide" ? "Wide-body · two aisles" : "Narrow-body · one aisle"} · about ${c.flight.aircraft.typicalSeats} seats`}
                 />
               ))}

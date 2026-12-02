@@ -51,12 +51,9 @@ import {
   AIRPORT_CELLS,
   C,
   CELLS,
-  MIN_WINDOW_FLIGHTS,
-  contrastWindow,
   WEATHER_CELLS,
   airportFigures,
   WINDOWS,
-  WINDOW_LABELS,
   isRouteHistoryDay,
   pairKey,
   routeFigures,
@@ -90,15 +87,15 @@ const EXPECTED_LABELS: Record<RatingTier, string> = {
   moderate: "Moderate",
   slightly_bumpy: "Slightly bumpy",
   bumpy: "Bumpy",
-  large: "Large jet",
-  mid: "Mid-size jet",
-  smaller: "Smaller jet",
+  wide_body: "Wide-body jet",
+  single_aisle: "Single-aisle jet",
+  regional: "Regional jet",
   roomy_quiet: "Roomy and quiet",
   typical: "Typical cabin",
   fuller: "Fuller and livelier",
 };
 const SMOOTH_TIERS: SmoothTier[] = ["bumpy", "slightly_bumpy", "moderate", "smooth", "very_smooth"];
-const SIZE_VALUES: Record<string, number> = { smaller: 0, mid: 2, large: 4 };
+const SIZE_VALUES: Record<string, number> = { regional: 0, single_aisle: 2, wide_body: 4 };
 const SPACE_VALUES: Record<string, number> = { fuller: 0, typical: 2, roomy_quiet: 4 };
 
 /** Words that never reach a nervous flyer (the calm-copy rule), plus "safe" in any form: ratings are never about safety. */
@@ -113,8 +110,8 @@ const JARGON = /\b\d+ kt\b|\b\d+ in(?= [a-z—·]|$)|\b(?:N|NE|E|SE|S|SW|W|NW) w
 const HEMISPHERE_SEASON = /\b(winter|spring|summer|autumn)\b/i;
 /** Items after the first in a joined list start lowercase unless they are proper nouns. */
 const PROPER_AMENITY = /^(Wi-Fi|Swiss|Viennese|Nordic)\b/;
-/** The seat count from which a single-aisle jet is a Mid-size jet (restated from the module). */
-const MID_SIZE_SEATS = 185;
+/** Below this seat count a single-aisle jet is a regional jet (restated from the module). */
+const REGIONAL_MAX_SEATS = 100;
 /** Forecast voice — a prediction for this flight — which a booking-time (history) meaning never speaks. */
 const PREDICTION = /\bexpect\w*|\bthis flight\b/i;
 /** Climatology voice: what flights on the route, or at these airports, usually see at this time of year. */
@@ -364,23 +361,21 @@ for (const [o, d] of routes) {
           if (h) {
             measuredFlights++;
             check(cruise.basisText === `Based on flights along this route in ${h.monthWords}`, `${mtag}: cruise basisText "${cruise.basisText}"`);
-            check(numberOf(cruise, "Past flights smooth") === shareText(h.smoothPct), `${mtag}: past flights smooth "${numberOf(cruise, "Past flights smooth")}" vs ${h.smoothPct}`);
+            // No more than light bumps first, completely smooth second (iteration 3 follow-up).
+            check(cruise.numbers[0]?.label === "No more than light bumps" && cruise.numbers[0].value === shareText(h.calmPct), `${mtag}: first number "${JSON.stringify(cruise.numbers[0])}" vs ${h.calmPct}`);
+            check(numberOf(cruise, "Completely smooth, not a single bump") === shareText(h.smoothPct), `${mtag}: completely smooth "${numberOf(cruise, "Completely smooth, not a single bump")}" vs ${h.smoothPct}`);
             check((numberOf(cruise, "Flights counted") ?? "").startsWith(h.flights.toLocaleString("en-US")), `${mtag}: flights counted "${numberOf(cruise, "Flights counted")}" vs ${h.flights}`);
-            check(numberOf(cruise, "Calmest time of day") === (h.calmest ? WINDOW_LABELS[h.calmest] : "No clear difference"), `${mtag}: calmest "${numberOf(cruise, "Calmest time of day")}" vs ${h.calmest}`);
             check(cruise.factors[0]?.title === "Flights along this route" && cruise.factors[0].detail.includes(`${h.flights.toLocaleString("en-US")} flights`), `${mtag}: first factor "${cruise.factors[0]?.detail}"`);
-            // The rating is the route's share, moved toward this departure's window when it has enough flights and really
-            // differs from the rest of the day (contrastWindow, docs/ITERATION_3.md).
-            const wi = windowOf(hourOf(f.departTime));
-            const w = h.windows[wi];
-            const moves = w.flights >= MIN_WINDOW_FLIGHTS && (contrastWindow(h.windows, wi)?.verdict ?? 0) !== 0;
-            const s = moves ? (w.flights * w.smoothPct + MIN_WINDOW_FLIGHTS * h.smoothPct) / (w.flights + MIN_WINDOW_FLIGHTS) : h.smoothPct;
+            // The word is the route's completely smooth share at any time of day (iteration 3 follow-up: the time of day
+            // never moves it; the results card says when a departure differs).
+            const s = h.smoothPct;
             const expected = s >= 92 ? 4 : s >= 85 ? 3 : s >= 78 ? 2 : s >= 71 ? 1 : 0;
             check(cruise.value === expected, `${mtag}: cruise ${cruise.tier} for a measured ${s.toFixed(1)}%`);
             check((cruise.source ?? "").includes("NOAA MADIS") && ratings.slice(1).every((r) => r.source === undefined), `${mtag}: the source is on the measured cruise rating only`);
           } else {
             byRouteFlights++;
             check(cruise.basisText === "Based on the route and the season · no measured history for this route", `${mtag}: cruise basisText "${cruise.basisText}"`);
-            check(numberOf(cruise, "Past flights smooth") === undefined && numberOf(cruise, "Flights counted") === "Too few along this route", `${mtag}: a route figure shown without a history`);
+            check(numberOf(cruise, "No more than light bumps") === undefined && numberOf(cruise, "Flights counted") === "Too few along this route", `${mtag}: a route figure shown without a history`);
             check(!cruise.factors.some((x) => x.title === "Time of day"), `${mtag}: a time-of-day factor without a history`);
           }
           check(!text.includes(f.aircraft.tailNumber), `${mtag}: tail number ${f.aircraft.tailNumber} shown ${FAR_DAYS} days out`);
@@ -432,14 +427,14 @@ for (const [o, d] of routes) {
         }
         check(approach.basisText.includes(f.origin.code) && approach.basisText.includes(f.destination.code), `${mtag}: takeoff/landing basisText "${approach.basisText}" doesn't name the airports`);
 
-        // Aircraft tier by the seat count the card shows; the stretched types are mid-size, the A220 smaller; no fleet age.
+        // Aircraft by type: wide-body, single-aisle mainline jet, or regional jet (under 100 seats); no fleet age.
         const model = f.aircraft.model;
         const seats = f.aircraft.typicalSeats;
-        const expectedSize = f.aircraft.bodyType === "wide" ? "large" : seats >= MID_SIZE_SEATS ? "mid" : "smaller";
+        const expectedSize = f.aircraft.bodyType === "wide" ? "wide_body" : seats < REGIONAL_MAX_SEATS ? "regional" : "single_aisle";
         check(aircraft.tier === expectedSize, `${mtag}: ${model} with ${seats} seats rated ${aircraft.tier}, expected ${expectedSize}`);
         check(numberOf(aircraft, "Seats") === `About ${seats}` && aircraft.factors.some((x) => x.title === "Size" && x.detail.includes(`about ${seats} seats`)), `${mtag}: the seat count shown`);
-        check(model !== "A220-300" || aircraft.tier === "smaller", `${mtag}: the A220 is a smaller jet`);
-        check(!["A321neo", "757-200"].includes(model) || aircraft.tier === "mid", `${mtag}: ${model} (${seats} seats) is a mid-size jet`);
+        check(model !== "A220-300" || aircraft.tier === "single_aisle", `${mtag}: the A220 is a single-aisle mainline jet`);
+        check(!["E175", "CRJ-700", "CRJ-900"].includes(model) || aircraft.tier === "regional", `${mtag}: ${model} (${seats} seats) is a regional jet`);
         check(!/\bage\b|older|newer/i.test(stringsOf(aircraft).map(([, v]) => v).join("\n")), `${mtag}: fleet age in the aircraft rating`);
 
         // Space: a fullness band, never a seat count; the cabin figures match the flight's, in plain units; the meaning matches the factors.
@@ -471,9 +466,9 @@ for (const [o, d] of routes) {
       }
     }
 
-    // Within a day, no Mid-size jet shows fewer seats than a Smaller jet.
-    const mids = options.filter((_, i) => far[i][2].tier === "mid");
-    const smalls = options.filter((_, i) => far[i][2].tier === "smaller");
+    // Within a day, no single-aisle mainline jet shows fewer seats than a regional jet.
+    const mids = options.filter((_, i) => far[i][2].tier === "single_aisle");
+    const smalls = options.filter((_, i) => far[i][2].tier === "regional");
     for (const m of mids) {
       for (const s of smalls) {
         sizePairs++;
@@ -481,17 +476,13 @@ for (const [o, d] of routes) {
       }
     }
 
-    // Booking time, measured: on one route, a departure in a window with a higher measured share never rates below one in a lower.
+    // Booking time, measured: flights on one route share the cruise word, whatever their time of day.
     options.forEach((x, xi) => {
-      const hx = routeHistoryFor(history, x.flight.origin.code, x.flight.destination.code);
-      const wx = hx?.windows[windowOf(hourOf(x.flight.departTime))];
-      if (!hx || !wx || wx.flights < MIN_WINDOW_FLIGHTS) return;
+      if (!routeHistoryFor(history, x.flight.origin.code, x.flight.destination.code)) return;
       options.forEach((y, yi) => {
-        if (y.flight.origin.code !== x.flight.origin.code || y.flight.destination.code !== x.flight.destination.code) return;
-        const wy = hx.windows[windowOf(hourOf(y.flight.departTime))];
-        if (wy.flights < MIN_WINDOW_FLIGHTS || wx.smoothPct < wy.smoothPct) return;
+        if (y.flight.origin.code !== x.flight.origin.code || y.flight.destination.code !== x.flight.destination.code || xi === yi) return;
         windowPairs++;
-        check(far[xi][0].value >= far[yi][0].value, `${tag}: ${x.key} (${wx.window} ${wx.smoothPct}%) cruise ${far[xi][0].tier} below ${y.key} (${wy.window} ${wy.smoothPct}%) ${far[yi][0].tier}`);
+        check(far[xi][0].value === far[yi][0].value, `${tag}: ${x.key} cruise ${far[xi][0].tier} vs ${y.key} ${far[yi][0].tier} on the same route`);
       });
     });
 
@@ -531,7 +522,8 @@ check(routesWithFlights >= 35, `only ${routesWithFlights} routes with flights in
 check(widePairs > 0, "no wide-body / narrow-body pairs in the same air");
 check(airframeShown > 0, "the assigned aircraft never shows a day out");
 check(moderateCruise > 0, "no moderate cruise window in the sample");
-check(sizePairs > 0, "no mid-size / smaller pairs on the same day");
+// The generator's fleets rarely schedule a regional jet beside a mainline one (the real schedules do: LGA→BOS's E175s);
+// the pairs it does make are checked above, and check-day-compare.ts checks the class words on real days.
 check(summerApproachPairs > 0, `summer pairs: ${summerApproachPairs} takeoff & landing`);
 check(measuredFlights > 0 && byRouteFlights > 0 && windowPairs > 0, `booking-time cruise: ${measuredFlights} measured, ${byRouteFlights} by route, ${windowPairs} window pairs`);
 check(nearlyAllShare > 0, "no flight with a nearly-all smooth share a day out in the sample");
@@ -657,11 +649,8 @@ check(rateFlight({ option: edge, today: "2027-03-11" })[0].basis === "forecast",
   const opts = searchFlights({ origin: "JFK", destination: "LAX", date }).options;
   const day = routeHistoryDay(t, [["JFK", "LAX"]], date);
   check(isRouteHistoryDay(day) && isRouteHistoryDay(JSON.parse(JSON.stringify(day))) && Object.keys(day.airports ?? {}).join() === "JFK,LAX", `the day carries both airports: ${Object.keys(day.airports ?? {})}`);
-  const share = (fig: NonNullable<typeof jfk>["departures"], hour: number) => {
-    const w = fig!.windows[windowOf(hour)];
-    const moves = w.flights >= MIN_WINDOW_FLIGHTS && (contrastWindow(fig!.windows, windowOf(hour))?.verdict ?? 0) !== 0;
-    return moves ? (w.flights * w.smoothPct + MIN_WINDOW_FLIGHTS * fig!.smoothPct) / (w.flights + MIN_WINDOW_FLIGHTS) : fig!.smoothPct;
-  };
+  // The airports' completely smooth shares at any time of day (the time of day never moves the word).
+  const share = (fig: NonNullable<typeof jfk>["departures"], hour: number) => (hour >= 0 ? fig!.smoothPct : 0);
   const laxJan = airportFigures(t, "LAX", 1)!;
   const byHour: Array<[number, number]> = [];
   for (const option of opts) {
@@ -672,8 +661,11 @@ check(rateFlight({ option: edge, today: "2027-03-11" })[0].basis === "forecast",
     const expected = v >= APPROACH_CUTS[0] ? 4 : v >= APPROACH_CUTS[1] ? 3 : v >= APPROACH_CUTS[2] ? 2 : v >= APPROACH_CUTS[3] ? 1 : 0;
     check(approach.value === expected, `${tag}: ${approach.tier} for a measured ${v.toFixed(1)}`);
     check(approach.basisText === "Based on takeoffs from JFK and landings at LAX in January", `${tag}: basisText "${approach.basisText}"`);
-    check((approach.source ?? "").includes("NOAA MADIS") && (approach.source ?? "").includes("Iowa Environmental Mesonet") && (approach.definition ?? "").startsWith("A smooth takeoff or landing"), `${tag}: source "${approach.source}"`);
-    check(numberOf(approach, "Smooth takeoffs from JFK") === `${shareText(jfk!.departures!.smoothPct)} · 480 departures` && numberOf(approach, "Calmest time to take off from JFK") === WINDOW_LABELS.morning, `${tag}: numbers ${JSON.stringify(approach.numbers)}`);
+    check((approach.source ?? "").includes("NOAA MADIS") && (approach.source ?? "").includes("Iowa Environmental Mesonet") && (approach.definition ?? "").startsWith("Takeoffs and landings:") && (approach.definition ?? "").includes("set against US airports"), `${tag}: source "${approach.source}"`);
+    check(
+      numberOf(approach, "Takeoffs from JFK, no more than light bumps") === `${shareText(jfk!.departures!.calmPct)} · ${shareText(jfk!.departures!.smoothPct)} completely smooth · 480 departures`,
+      `${tag}: numbers ${JSON.stringify(approach.numbers)}`,
+    );
     check(approach.factors.some((x) => x.title === "Wind near the ground" && x.detail.includes("% of") && x.detail.includes("hours at JFK")), `${tag}: a wind factor from JFK's reports`);
     check(!approach.numbers.some((n) => n.label.endsWith(" pattern")), `${tag}: the traits model beside measured figures`);
     checkCopy(tag, stringsOf(approach));
@@ -681,14 +673,14 @@ check(rateFlight({ option: edge, today: "2027-03-11" })[0].basis === "forecast",
   }
   // On one route, a flight with a higher chance of two smooth ends never rates below one with a lower.
   for (const [a, va] of byHour) for (const [b, vb] of byHour) if (a > b) check(va >= vb, `takeoff & landing: ${a.toFixed(1)} rated ${va}, ${b.toFixed(1)} rated ${vb}`);
-  check(new Set(byHour.map(([, v]) => v)).size >= 2, `the time of day moves JFK→LAX takeoff & landing: ${byHour.map(([, v]) => v).join()}`);
+  check(new Set(byHour.map(([, v]) => v)).size === 1, `the time of day never moves JFK→LAX takeoff & landing: ${byHour.map(([, v]) => v).join()}`);
 
   // An airport with too few: US airports overall, said so; an older table (no airports): the traits model.
   const ho = searchFlights({ origin: "JFK", destination: "OGG", date }).options[0] ?? searchFlights({ origin: "LAX", destination: "OGG", date }).options[0];
   if (ho) {
     const hoDay = routeHistoryDay(t, [[ho.flight.origin.code, "OGG"]], date);
     const r = rateFlight({ option: ho, today, history: hoDay })[1];
-    check(r.basisText.endsWith("too few measured at OGG, so US airports overall there") && (numberOf(r, "Smooth landings at OGG") ?? "").startsWith("Too few at OGG"), `OGG falls back to US airports: "${r.basisText}" / ${numberOf(r, "Smooth landings at OGG")}`);
+    check(r.basisText.endsWith("too few measured at OGG, so US airports overall there") && (numberOf(r, "Landings at OGG, no more than light bumps") ?? "").startsWith("Too few at OGG"), `OGG falls back to US airports: "${r.basisText}" / ${numberOf(r, "Landings at OGG, no more than light bumps")}`);
     checkCopy("takeoff & landing → OGG", stringsOf(r));
   } else check(false, "no flight to OGG in the generator");
   const older = rateFlight({ option: opts[0], today, history: routeHistoryDay({ ...t, airports: undefined, airportsNational: undefined, weather: undefined }, [["JFK", "LAX"]], date) })[1];
@@ -748,7 +740,7 @@ console.log(`Cruise · booking ${line("booking", "cruise", [...SMOOTH_TIERS].rev
 console.log(`Cruise · forecast ${line("forecast", "cruise", [...SMOOTH_TIERS].reverse())}`);
 console.log(`Takeoff & landing · booking ${line("booking", "takeoff_landing", [...SMOOTH_TIERS].reverse())}`);
 console.log(`Takeoff & landing · forecast ${line("forecast", "takeoff_landing", [...SMOOTH_TIERS].reverse())}`);
-console.log(`Aircraft · ${line("booking", "aircraft", ["large", "mid", "smaller"])}`);
+console.log(`Aircraft · ${line("booking", "aircraft", ["wide_body", "single_aisle", "regional"])}`);
 console.log(`Space & quiet · ${line("booking", "space", ["roomy_quiet", "typical", "fuller"])}`);
 console.log(`Booking-time cruise · ${measuredFlights} flights on measured history, ${byRouteFlights} by route and season · ${windowPairs} same-route window pairs`);
 console.log(`Summer mornings vs afternoons · ${summerApproachPairs} takeoff & landing pairs with the same arrival window; of the ${summerApproachResidual} with different arrival windows, ${summerApproachResidualBumpier} rate the morning bumpier`);

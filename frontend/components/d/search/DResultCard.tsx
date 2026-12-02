@@ -32,8 +32,10 @@ interface DResultCardProps {
   ratings: readonly Rating[];
   /** How it compares with the day's other flights (shared/src/dayCompare.ts). */
   comparison: FlightComparison | undefined;
-  /** What sets it apart, in the visitor's order (shownDifferences): at most two lines. */
+  /** What sets it apart, in the visitor's order (shownDifferences): every reason its "For you" score counts. */
   differences: readonly Difference[];
+  /** Why it carries "Smoothest for you", for "Why?" (smoothestWhy); null when it doesn't. */
+  smoothestWhy: string | null;
   /** The day's cheapest fare today, for "+$42 vs cheapest" (null with no flights). */
   cheapest: number | null;
   /** Best on screen for the visitor's priorities, by a real difference (smoothestForYou). */
@@ -82,10 +84,11 @@ function riseInTurn(panel: HTMLElement | null) {
 /**
  * One flight in version D's results (docs/ITERATION_3.md; look: docs/ui-d-cinematic.md). Compact, so three or
  * more fit a phone screen: who and how much, the times, then what sets this flight apart from the day's other
- * flights, in the visitor's order (at most two lines, never a negative; "Typical for this route today" or "No
+ * flights, in the visitor's order (at most three lines, one per category, never a negative; "Typical for this route today" or "No
  * smoothness edge today" when nothing does). What the route is usually like is said once, above the list
  * (DRouteSummary). "Why?" slides open the comparison with its figures and the flight's four ratings; the flight
- * page has the rest. No score.
+ * page has the rest. No score. The reasons are exactly what its "For you" place and its mark are worked out from
+ * (shared/src/dayCompare.ts), so nothing hidden ranks it.
  *
  * Everything that decorates or moves is the same on every card, whatever it shows: the lift under a mouse, the
  * last few pixels of rise as the card scrolls in, the pop of the compare icon, the cloud's reactions. The card is a
@@ -100,6 +103,7 @@ export function DResultCard({
   differences,
   cheapest,
   smoothestForYou,
+  smoothestWhy,
   chosen,
   campaign,
   airframe,
@@ -205,9 +209,11 @@ export function DResultCard({
               </li>
             ))}
           </ul>
-        ) : (
-          <p className="text-[14px] leading-snug text-ink-mute">{NEUTRAL_TEXT[comparison?.neutral ?? "typical"]}</p>
+        ) : comparison?.caveat ? null : (
+          <p className="text-[14px] leading-snug text-ink-mute">{NEUTRAL_TEXT.typical}</p>
         )}
+        {/* What counts against it in the "For you" order, said as plainly and quietly: never a reason, never red. */}
+        {comparison?.caveat ? <p className={cn("text-[13px] leading-snug text-ink-mute", differences.length > 0 && "mt-1")}>{comparison.caveat}</p> : null}
       </div>
 
       {/* Slides open in place: how it compares, with the figures, and its four ratings. */}
@@ -218,7 +224,8 @@ export function DResultCard({
       >
         <div className="min-h-0 overflow-hidden">
           <div className="mt-3 border-t-2 border-ink/10 pt-3 text-[13px] leading-relaxed text-ink-soft" inert={!why}>
-            <p className="d-results-reason font-semibold text-ink">How it compares with today’s other flights</p>
+            {smoothestWhy ? <p className="d-results-reason mb-2 text-ink">{smoothestWhy}</p> : null}
+            <p className="d-results-reason font-semibold text-ink">How its times compare with today’s other flights</p>
             {details.length > 0 ? (
               <ul className="mt-1.5 flex flex-col gap-1.5">
                 {details.map((line) => (

@@ -89,13 +89,14 @@ export function dayStanding(
   history: RouteHistoryDay | null | undefined,
   date: string,
   order: readonly RatingCategory[],
-): { differences: string; smooth_rank: number | null; smooth_rank_of: number; smoothest_for_you: boolean; day_all_same: boolean } {
+): { differences: string; caveat: boolean; smooth_rank: number | null; smooth_rank_of: number; smoothest_for_you: boolean; day_all_same: boolean } {
   // The ratings only feed the route summary's fallback words, which nothing here reads.
   const day = compareDay(options, new Map(), history, date);
   const keys = options.map((o) => o.key);
   const listed = keys.includes(key);
   return {
     differences: differenceKinds(day.byKey.get(key), order),
+    caveat: Boolean(day.byKey.get(key)?.caveat),
     smooth_rank: listed ? smoothRank(key, keys, day, order) : null,
     smooth_rank_of: keys.length,
     smoothest_for_you: listed && smoothestForYou(keys, day, order).has(key),

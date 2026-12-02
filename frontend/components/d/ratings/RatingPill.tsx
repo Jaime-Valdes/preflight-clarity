@@ -10,13 +10,13 @@ interface RatingPillProps {
   size?: "sm" | "md";
   /** When set, the pill is a button that opens the rating's detail (RatingSheet). */
   onOpen?: () => void;
-  /** Just the tier ("Smooth", "Large jet") — for a table whose row already names the category. */
+  /** Just the tier ("Smooth", "Wide-body jet") — for a table whose row already names the category. */
   labelOnly?: boolean;
   className?: string;
 }
 
 /**
- * A rating as a soft tinted pill (leaf / sun / amber): "Very smooth cruise", "Large jet". Tappable
+ * A rating as a soft tinted pill (leaf / sun / amber): "Very smooth cruise", "Wide-body jet". Tappable
  * where the detail sheet is offered (the chevron says so); plain text elsewhere.
  */
 export function RatingPill({ rating, size = "md", onOpen, labelOnly = false, className }: RatingPillProps) {

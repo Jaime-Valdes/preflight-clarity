@@ -101,14 +101,9 @@ import { addDays, daysBetween, formatOffset, formatTime12, isISODate, monthName,
 import { MOUNTAIN_RANGES, routeDay, type MountainRange } from "./fakeFlight";
 import { availabilityFor, type Availability } from "./forecast";
 import {
-  MIN_WINDOW_FLIGHTS,
   TAKEOFF_LANDING_DEFINITION,
   WHERE_LABELS,
-  WINDOW_HOURS,
-  WINDOW_LABELS,
-  WINDOW_WORDS,
   airportHistoryFor,
-  contrastWindow,
   routeHistoryFor,
   routeHistorySource,
   shareText,
@@ -147,7 +142,11 @@ export const CATEGORY_PROMPTS: Record<RatingCategory, string> = {
 };
 
 export type SmoothTier = "very_smooth" | "smooth" | "moderate" | "slightly_bumpy" | "bumpy";
-export type SizeTier = "large" | "mid" | "smaller";
+/**
+ * The aircraft by type (iteration 3 follow-up; until 2026-12-02 by size: large, mid, smaller — docs/ANALYTICS.md maps
+ * them): a wide-body, a mainline single-aisle jet, or a regional jet.
+ */
+export type SizeTier = "wide_body" | "single_aisle" | "regional";
 export type SpaceTier = "roomy_quiet" | "typical" | "fuller";
 export type RatingTier = SmoothTier | SizeTier | SpaceTier;
 
@@ -200,9 +199,9 @@ const SMOOTH_LABELS: Record<SmoothTier, string> = {
   slightly_bumpy: "Slightly bumpy",
   bumpy: "Bumpy",
 };
-const SIZE_LABELS: Record<SizeTier, string> = { large: "Large jet", mid: "Mid-size jet", smaller: "Smaller jet" };
+const SIZE_LABELS: Record<SizeTier, string> = { wide_body: "Wide-body jet", single_aisle: "Single-aisle jet", regional: "Regional jet" };
 const SPACE_LABELS: Record<SpaceTier, string> = { roomy_quiet: "Roomy and quiet", typical: "Typical cabin", fuller: "Fuller and livelier" };
-const SIZE_VALUE: Record<SizeTier, number> = { smaller: 0, mid: 2, large: 4 };
+const SIZE_VALUE: Record<SizeTier, number> = { regional: 0, single_aisle: 2, wide_body: 4 };
 const SPACE_VALUE: Record<SpaceTier, number> = { fuller: 0, typical: 2, roomy_quiet: 4 };
 
 /** The tier's label on its category's scale ("" for a tier that isn't on it). */
@@ -577,50 +576,28 @@ function rateCruiseHistory(f: Flight, geo: RouteGeometry, day: RouteHistoryDay |
 }
 
 /**
- * The route's measured history (shared/src/routeHistory.ts): the share of flights along it in the
- * month with a smooth cruise, moved toward this departure's time of day when that window has
- * enough flights of its own (a weighted mean with MIN_WINDOW_FLIGHTS flights at the route's share,
- * so a small window moves it a little and a large one most of the way).
+ * The route's measured history (shared/src/routeHistory.ts): the word follows the share of flights along it in the
+ * month with a completely smooth cruise (smoothValue), at any time of day. The time of day never moves it (iteration 3
+ * follow-up): what sets a departure apart from the day's others is said on the results card, on the share with no
+ * more than light bumps, which every figure here leads with.
  */
 function rateCruiseMeasured(f: Flight, h: RouteHistoryFigures, day: RouteHistoryDay): Rating {
   const hour = hourOf(f.departTime);
   const tod = cap(todWord(hour));
   const wide = f.aircraft.bodyType === "wide";
-  const w = h.windows[windowOf(hour)];
   const counted = withCommas(h.flights);
   const factors: RatingFactor[] = [
     {
       title: "Flights along this route",
-      detail: `${shareText(h.smoothPct)} of ${counted} flights along this route in ${h.monthWords} had a smooth cruise, by the planes’ own turbulence readings`,
+      detail: `${shareText(h.calmPct)} of ${counted} flights along this route in ${h.monthWords} had no more than light bumps at cruise, and ${shareText(h.smoothPct, true)} were completely smooth, not a single bump, by the planes’ own turbulence readings`,
       effect: h.smoothPct >= 90 ? "up" : h.smoothPct >= 82 ? "neutral" : "down",
     },
+    {
+      title: "Time of day",
+      detail: `${tod} departure — this rating covers flights along this route at any time of day`,
+      effect: "neutral",
+    },
   ];
-
-  let s = h.smoothPct;
-  let todDetail: string;
-  // The time of day moves the rating only when it really differs from the rest of the day (contrastWindow), so a
-  // window a fraction of a point off the route's share never tips a flight across a tier on its own.
-  const contrast = contrastWindow(h.windows, windowOf(hour));
-  const moves = contrast !== null && contrast.verdict !== 0;
-  if (w && w.flights >= MIN_WINDOW_FLIGHTS) {
-    if (moves) s = (w.flights * w.smoothPct + MIN_WINDOW_FLIGHTS * h.smoothPct) / (w.flights + MIN_WINDOW_FLIGHTS);
-    const these = `${shareText(w.smoothPct, true)} of ${withCommas(w.flights)} flights along this route ${WINDOW_HOURS[w.window]} had a smooth cruise`;
-    if (h.calmest === w.window) {
-      todDetail = `${tod} departure — the smoothest time of day on this route: ${these}`;
-    } else if (h.calmest) {
-      todDetail = `${tod} departure — ${these}; flights ${WINDOW_WORDS[h.calmest]} were a little smoother`;
-    } else if (Math.abs(w.smoothPct - h.smoothPct) >= 3) {
-      // Not clearly different by the calmest-window test, but far enough off to say so in numbers rather than "much like".
-      todDetail = `${tod} departure — ${these}, against ${shareText(h.smoothPct, true)} across the day`;
-    } else {
-      todDetail = `${tod} departure — much like the rest of the day on this route: ${these}`;
-    }
-  } else {
-    todDetail = `${tod} departure — too few flights at this time of day to compare it with the rest of the day`;
-  }
-  // The marker says whether the time of day moved the rating, and in which direction it did.
-  factors.push({ title: "Time of day", detail: todDetail, effect: moves ? (contrast!.verdict > 0 ? "up" : "down") : "neutral" });
-
   if (h.where) {
     factors.push({
       title: "Where bumps come",
@@ -633,15 +610,14 @@ function rateCruiseMeasured(f: Flight, h: RouteHistoryFigures, day: RouteHistory
   factors.push(MEASURED_BODY_FACTOR[wide ? "wide" : "narrow"]);
 
   const numbers: Rating["numbers"] = [
-    { label: "Past flights smooth", value: shareText(h.smoothPct) },
     { label: "No more than light bumps", value: shareText(h.calmPct) },
+    { label: "Completely smooth, not a single bump", value: shareText(h.smoothPct) },
     { label: "Flights counted", value: `${counted} along this route · ${h.period}` },
-    { label: "Calmest time of day", value: h.calmest ? WINDOW_LABELS[h.calmest] : "No clear difference" },
     { label: "Bumps most often", value: h.where ? WHERE_LABELS[h.where] : "Too few bumpy flights to say" },
     { label: "This departure", value: `${formatTime12(f.departTime)} · ${todWord(hour)}` },
     { label: "Aircraft", value: wide ? "Wide-body" : "Single-aisle" },
   ];
-  return { ...smoothRating("cruise", smoothValue(s), "history", `Based on flights along this route in ${h.monthWords}`, factors, numbers), source: routeHistorySource(day) };
+  return { ...smoothRating("cruise", smoothValue(h.smoothPct), "history", `Based on flights along this route in ${h.monthWords}`, factors, numbers), source: routeHistorySource(day) };
 }
 
 /**
@@ -665,7 +641,11 @@ function rateCruiseByRoute(f: Flight, geo: RouteGeometry, day: RouteHistoryDay |
     },
   ];
   if (national) {
-    factors.push({ title: `US flights in ${month}`, detail: `${shareText(national.smoothPct)} of flights on US routes in ${month} had a smooth cruise`, effect: "neutral" });
+    factors.push({
+      title: `US flights in ${month}`,
+      detail: `${shareText(national.calmPct)} of flights on US routes in ${month} had no more than light bumps at cruise, and ${shareText(national.smoothPct, true)} were completely smooth`,
+      effect: "neutral",
+    });
   }
   const route = routeFactor(reasons);
   factors.push(route ?? { title: "Route", detail: "Nothing about the route itself tends to add bumps at cruise", effect: "neutral" });
@@ -673,7 +653,7 @@ function rateCruiseByRoute(f: Flight, geo: RouteGeometry, day: RouteHistoryDay |
 
   const numbers: Rating["numbers"] = [
     { label: "Flights counted", value: "Too few along this route" },
-    ...(national ? [{ label: `US routes in ${month}`, value: `${shareText(national.smoothPct)} smooth` }] : []),
+    ...(national ? [{ label: `US routes in ${month}`, value: `${shareText(national.calmPct)} no more than light bumps · ${shareText(national.smoothPct)} completely smooth` }] : []),
     { label: "This departure", value: `${formatTime12(f.departTime)} · ${todWord(hour)}` },
     { label: "Aircraft", value: wide ? "Wide-body" : "Single-aisle" },
     { label: "Route", value: reasons.length > 0 ? cap(reasons.map((r) => r.name).join(" · ")) : "No particular feature" },
@@ -761,7 +741,7 @@ function rateCruiseForecast(f: Flight, day: RouteHistoryDay | null | undefined):
 /** The measured history's line on the forecast sheet, when the route has one. */
 function routeNumber(f: Flight, day: RouteHistoryDay | null | undefined): Rating["numbers"] {
   const h = routeHistoryFor(day, f.origin.code, f.destination.code);
-  return h ? [{ label: `Route in ${h.monthWords}`, value: `${shareText(h.smoothPct)} of past flights smooth` }] : [];
+  return h ? [{ label: `Route in ${h.monthWords}`, value: `${shareText(h.calmPct)} of past flights no more than light bumps` }] : [];
 }
 
 /** " — the bumps come during descent rather than at cruise" when the flight's bumps are outside the cruise. */
@@ -966,50 +946,33 @@ interface EndShare {
 function endShare(own: EndFigures | null, national: EndFigures | null, hour: number): EndShare | null {
   const figures = own ?? national;
   if (!figures) return null;
-  const w = figures.windows[windowOf(hour)];
-  // As the cruise: the time of day moves the share only when it really differs from the rest of the day there.
-  const contrast = contrastWindow(figures.windows, windowOf(hour));
-  const moves = w.flights >= MIN_WINDOW_FLIGHTS && contrast !== null && contrast.verdict !== 0;
-  const value = moves ? (w.flights * w.smoothPct + MIN_WINDOW_FLIGHTS * figures.smoothPct) / (w.flights + MIN_WINDOW_FLIGHTS) : figures.smoothPct;
-  return { value, figures, own: own !== null, window: w.window };
+  // The airport's month at any time of day (iteration 3 follow-up): the time of day never moves the word; the
+  // results card says when a flight's times differ from the day's others.
+  return { value: figures.smoothPct, figures, own: own !== null, window: figures.windows[windowOf(hour)].window };
 }
 
-/** "the takeoffs from JFK" / "the landings at LAX" in the copy below. */
-const END_NOUNS = { dep: { plural: "departures", from: "from", smooth: "a smooth climb", verb: "take off" }, arr: { plural: "arrivals", from: "at", smooth: "a smooth descent", verb: "land" } } as const;
+/** "departures from JFK" / "arrivals at LAX" in the copy below. */
+const END_NOUNS = { dep: { plural: "departures", from: "from", phase: "on the climb" }, arr: { plural: "arrivals", from: "at", phase: "on the descent" } } as const;
 
-/** The end's factor: its share at this time of day (or across the day), against US airports at the same time. */
+/** The end's factor: its month across the day, no more than light bumps first, against US airports. */
 function endFactor(side: "dep" | "arr", airport: Airport, e: EndShare, national: EndFigures | null): RatingFactor {
   const words = END_NOUNS[side];
   const title = `${airport.city} (${airport.code}) · ${side === "dep" ? "departure" : "arrival"}`;
-  const w = e.figures.windows.find((x) => x.window === e.window)!;
-  const atHour = w.flights >= MIN_WINDOW_FLIGHTS;
-  const shown = atHour ? w.smoothPct : e.figures.smoothPct;
-  const nat = national ? (atHour ? national.windows.find((x) => x.window === e.window)! : null) : null;
-  const natPct = nat && nat.flights >= MIN_WINDOW_FLIGHTS ? nat.smoothPct : national?.smoothPct ?? null;
+  const f = e.figures;
   if (!e.own) {
     return {
       title,
-      detail: `Too few ${words.plural} measured at ${airport.code} — across US airports, ${shareText(shown, true)} of ${words.plural}${atHour ? ` ${WINDOW_HOURS[e.window]}` : ""} had ${words.smooth}`,
+      detail: `Too few ${words.plural} measured at ${airport.code} — across US airports, ${shareText(f.calmPct, true)} of ${words.plural} had no more than light bumps ${words.phase}, and ${shareText(f.smoothPct, true)} were completely smooth`,
       effect: "neutral",
     };
   }
-  const delta = natPct === null ? 0 : shown - natPct;
-  const against = natPct === null ? "" : Math.abs(delta) >= 5 ? `, against ${shareText(natPct, true)} across US airports` : ", about the same as across US airports";
+  const delta = national ? f.calmPct - national.calmPct : 0;
+  const against = !national ? "" : Math.abs(delta) >= 5 ? `, against ${shareText(national.calmPct, true)} across US airports` : ", about the same as across US airports";
   return {
     title,
-    detail: `${shareText(shown)} of ${withCommas(atHour ? w.flights : e.figures.flights)} ${words.plural} ${words.from} ${airport.code}${atHour ? ` ${WINDOW_HOURS[e.window]}` : ""} had ${words.smooth}${against}`,
+    detail: `${shareText(f.calmPct)} of ${withCommas(f.flights)} ${words.plural} ${words.from} ${airport.code} had no more than light bumps ${words.phase}${against}; ${shareText(f.smoothPct, true)} were completely smooth, not a single bump`,
     effect: delta >= 5 ? "up" : delta <= -5 ? "down" : "neutral",
   };
-}
-
-/** One end's calmest-time words, or null when there is no clear calmest window or the end is US-wide. */
-function calmestWords(side: "dep" | "arr", airport: Airport, e: EndShare): { text: string; here: boolean } | null {
-  if (!e.own || !e.figures.calmest) return null;
-  const best = e.figures.windows.find((x) => x.window === e.figures.calmest)!;
-  const verb = END_NOUNS[side].verb;
-  return e.figures.calmest === e.window
-    ? { text: `this is the smoothest time of day to ${verb} ${side === "dep" ? "from" : "at"} ${airport.code}`, here: true }
-    : { text: `${side === "dep" ? "takeoffs from" : "landings at"} ${airport.code} were smoothest ${WINDOW_WORDS[best.window]} (${shareText(best.smoothPct, true)})`, here: false };
 }
 
 function weatherAt(fig: AirportHistoryFigures | null | undefined, window: TimeWindow): WeatherWindow | null {
@@ -1019,9 +982,8 @@ function weatherAt(fig: AirportHistoryFigures | null | undefined, window: TimeWi
 
 /**
  * The airports' measured history (shared/src/routeHistory.ts airportFigures): the share of the
- * origin's departures with a smooth climb and of the destination's arrivals with a smooth descent in
- * the month, each moved toward this flight's time of day there when that window has enough flights
- * (as the cruise does), multiplied (the chance both ends were smooth) and put on APPROACH_CUTS. An end with too few flights of its own
+ * origin's departures with a completely smooth climb and of the destination's arrivals with a completely smooth
+ * descent in the month, at any time of day, multiplied (the chance both ends were smooth) and put on APPROACH_CUTS. An end with too few flights of its own
  * takes US airports' share and says so; null when not even that is there (the caller falls back).
  */
 function rateApproachMeasured(f: Flight, day: RouteHistoryDay): Rating | null {
@@ -1039,17 +1001,16 @@ function rateApproachMeasured(f: Flight, day: RouteHistoryDay): Rating | null {
     endFactor("dep", f.origin, dep, national?.departures ?? null),
     endFactor("arr", f.destination, arr, national?.arrivals ?? null),
   ];
-  const calm = [calmestWords("dep", f.origin, dep), calmestWords("arr", f.destination, arr)].filter((x): x is { text: string; here: boolean } => x !== null);
   factors.push({
     title: "Time of day",
-    detail: calm.length > 0 ? cap(calm.map((c) => c.text).join("; ")) : `${cap(todWord(departHour))} departure — no time of day stood out as smoother at ${dep.own && arr.own ? "either airport" : "these airports"}`,
-    effect: calm.some((c) => c.here) ? "up" : "neutral",
+    detail: `${cap(todWord(departHour))} departure — this rating covers these airports at any time of day`,
+    effect: "neutral",
   });
   const wxDep = weatherAt(originFig, dep.window);
   const wxArr = weatherAt(destFig, arr.window);
   if (wxDep || wxArr) {
     const part = (w: WeatherWindow | null, code: string) =>
-      w ? `${w.gustPct}% of ${w.window} hours at ${code}${w.stormPct >= 3 ? ` (thunderstorms in ${w.stormPct}%)` : ""}` : null;
+      w ? `${w.gustPct === 0 ? `none of the ${w.window} hours` : `${w.gustPct}% of ${w.window} hours`} at ${code}${w.stormPct >= 3 ? ` (thunderstorms in ${w.stormPct}%)` : ""}` : null;
     const parts = [part(wxDep, f.origin.code), part(wxArr, f.destination.code)].filter((x): x is string => x !== null);
     // It explains the shares above; the rating rests on the readings, so it is never shown as moving it.
     factors.push({
@@ -1060,16 +1021,14 @@ function rateApproachMeasured(f: Flight, day: RouteHistoryDay): Rating | null {
   }
 
   const endValue = (e: EndShare, code: string, side: "dep" | "arr") =>
-    e.own ? `${shareText(e.figures.smoothPct)} · ${withCommas(e.figures.flights)} ${END_NOUNS[side].plural}` : `Too few at ${code} · US airports ${shareText(e.figures.smoothPct)}`;
-  const calmestLabel = (e: EndShare) => (!e.own ? "Too few flights to say" : e.figures.calmest ? WINDOW_LABELS[e.figures.calmest] : "No clear difference");
+    e.own
+      ? `${shareText(e.figures.calmPct)} · ${shareText(e.figures.smoothPct)} completely smooth · ${withCommas(e.figures.flights)} ${END_NOUNS[side].plural}`
+      : `Too few at ${code} · US airports ${shareText(e.figures.calmPct)} · ${shareText(e.figures.smoothPct)} completely smooth`;
   const period = (originFig?.departures ? originFig : destFig?.arrivals ? destFig : originFig ?? destFig)?.period;
   const monthWords = (originFig?.departures ? originFig : destFig?.arrivals ? destFig : null)?.monthWords ?? monthName(f.input.date);
   const numbers: Rating["numbers"] = [
-    { label: `Smooth takeoffs from ${f.origin.code}`, value: endValue(dep, f.origin.code, "dep") },
-    { label: `Smooth landings at ${f.destination.code}`, value: endValue(arr, f.destination.code, "arr") },
-    { label: "No more than light bumps", value: `${f.origin.code} ${shareText(dep.figures.calmPct)} · ${f.destination.code} ${shareText(arr.figures.calmPct)}` },
-    { label: `Calmest time to take off from ${f.origin.code}`, value: calmestLabel(dep) },
-    { label: `Calmest time to land at ${f.destination.code}`, value: calmestLabel(arr) },
+    { label: `Takeoffs from ${f.origin.code}, no more than light bumps`, value: endValue(dep, f.origin.code, "dep") },
+    { label: `Landings at ${f.destination.code}, no more than light bumps`, value: endValue(arr, f.destination.code, "arr") },
     ...(wxDep || wxArr
       ? [{ label: "Hours with gusts, at these times of day", value: `${f.origin.code} ${wxDep ? `${wxDep.gustPct}%` : "—"} · ${f.destination.code} ${wxArr ? `${wxArr.gustPct}%` : "—"}` }]
       : []),
@@ -1144,15 +1103,26 @@ function rateApproachForecast(f: Flight, availability: Availability): Rating {
 
 // ── Aircraft size ───────────────────────────────────────────────────────────
 
-/** The stretched single-aisle types: longer and heavier than their siblings (said in the Size factor; the tier follows the seats). */
-const STRETCHED_NARROW_BODIES = new Set(["A321neo", "757-200", "737-900ER", "A321-200", "737 MAX 9"]);
-/** A single-aisle jet with at least this many seats in the airline's configuration is a Mid-size jet. */
-const MID_SIZE_SEATS = 185;
+/**
+ * A single-aisle jet with fewer seats than this in the airline's configuration is a regional jet (the catalogue's
+ * E175 and CRJs seat 70–76; its smallest mainline jet, the A319, about 130).
+ */
+export const REGIONAL_MAX_SEATS = 100;
+
+/** The aircraft's type class, the one word every page uses for it (the rating, the results card's reason, the flight page). */
+export function aircraftClass(ac: { bodyType: string; typicalSeats: number }): SizeTier {
+  return ac.bodyType === "wide" ? "wide_body" : ac.typicalSeats < REGIONAL_MAX_SEATS ? "regional" : "single_aisle";
+}
+
+/** The class's words: "Wide-body jet", "Single-aisle jet", "Regional jet". */
+export function aircraftClassLabel(tier: SizeTier): string {
+  return SIZE_LABELS[tier];
+}
 
 const SIZE_MEANING: Record<SizeTier, string> = {
-  large: "A wide-body jet with two aisles, built for long trips; its size and weight mean it feels the same bumps less than smaller planes.",
-  mid: "A larger single-aisle jet, the kind that flies most routes in the world; it feels light bumps a little more than a wide-body, which is normal.",
-  smaller: "A single-aisle jet, the everyday workhorse of short and medium routes; light bumps are a little more noticeable on a smaller jet, and just as normal.",
+  wide_body: "A wide-body jet with two aisles, built for long trips; its size and weight mean it feels the same bumps less than smaller planes.",
+  single_aisle: "A mainline single-aisle jet, the kind that flies most routes in the world; it feels light bumps a little more than a wide-body, which is normal.",
+  regional: "A regional jet, the smaller airliner of short routes; light bumps are a little more noticeable on a smaller plane, and just as normal.",
 };
 
 /**
@@ -1169,30 +1139,24 @@ function cabinNoiseBand(db: number): { label: string; range: string; quieter: bo
 
 function rateAircraft(f: Flight, availability: Availability): Rating {
   const ac = f.aircraft;
-  const wide = ac.bodyType === "wide";
-  const tier: SizeTier = wide ? "large" : ac.typicalSeats >= MID_SIZE_SEATS ? "mid" : "smaller";
-  const stretched = STRETCHED_NARROW_BODIES.has(ac.model);
+  const tier = aircraftClass(ac);
   const aisles = ac.seatLayout.split("-").length - 1;
   const noise = cabinNoiseBand(ac.cabinNoiseDb);
-  const sizeNote = wide
-    ? ""
-    : stretched
-      ? tier === "mid"
-        ? " — the longer version of its family"
-        : " — the longer version of its family, fitted with fewer seats here"
-      : tier === "mid"
-        ? " — more seats than most single-aisle jets"
-        : "";
   const factors: RatingFactor[] = [
     {
-      title: "Body type",
-      detail: wide ? "Wide-body — two aisles and a heavier airframe, which rides through bumps more gently" : "Single aisle — the standard airliner on routes like this",
-      effect: wide ? "up" : "neutral",
+      title: "Type",
+      detail:
+        tier === "wide_body"
+          ? "Wide-body — two aisles and a heavier airframe, which rides through bumps more gently"
+          : tier === "single_aisle"
+            ? "Single-aisle mainline jet — the standard airliner on routes like this"
+            : "Regional jet — a smaller single-aisle airliner, common on short routes",
+      effect: tier === "wide_body" ? "up" : "neutral",
     },
     {
       title: "Size",
-      detail: `${ac.fullName} · about ${ac.typicalSeats} seats in ${ac.seatLayout} rows${sizeNote}`,
-      effect: wide ? "up" : "neutral",
+      detail: `${ac.fullName} · about ${ac.typicalSeats} seats in ${ac.seatLayout} rows`,
+      effect: tier === "wide_body" ? "up" : "neutral",
     },
     { title: "Cabin noise", detail: `${noise.label} (${noise.range})`, effect: noise.quieter ? "up" : "neutral" },
   ];

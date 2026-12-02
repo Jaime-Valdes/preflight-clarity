@@ -197,6 +197,7 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
       dollars_over_cheapest: standing.dollars_over_cheapest,
       listings,
       differences: standingOnDay.differences,
+      caveat: standingOnDay.caveat,
       smooth_rank: standingOnDay.smooth_rank,
       smooth_rank_of: standingOnDay.smooth_rank_of,
       smoothest_for_you: standingOnDay.smoothest_for_you,
@@ -220,6 +221,7 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
     listings,
     // The fields, not the object: `live` is rebuilt as the clock moves on a departure day.
     standingOnDay.differences,
+    standingOnDay.caveat,
     standingOnDay.smooth_rank,
     standingOnDay.smooth_rank_of,
     standingOnDay.smoothest_for_you,

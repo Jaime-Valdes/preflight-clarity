@@ -135,3 +135,66 @@ The sharper question for the next study round: on days that aren't `day_all_same
 - The compare page's leader marks and the home page's sample search still use the per-rating `forYouScore`.
 - The flight page doesn't show the card's difference lines; its events carry them.
 - On phones the route summary sits above the sort tabs, so the first card starts below the first screen. The one-line priorities bar wins back most of that room.
+
+## Follow-up, 2026-12-02: trust fixes
+
+Built on branch `d/iteration-3b`.
+
+### 1. No percentages from tiny samples
+
+- **One setting:** `MIN_SAMPLE` = 30 flights, in `shared/src/routeHistory.ts`. Below it no share is printed anywhere, only words: "Takeoffs from LGA in the morning: not enough flights at this time of day to compare."
+- **Where it applies:** the Why? panels, "The numbers" in the route summary, the rating sheets and the flight page's turbulence section. The compare page prints no turbulence figures.
+- **Telling two times of day apart** still needs 50 flights on each side (`DIFF_MIN_FLIGHTS`).
+
+### 2. One figure, led with everywhere: "no more than light bumps"
+
+- **Order:** every figure now leads with the share of flights with no more than light bumps. The strict figure comes second, as "completely smooth, not a single bump".
+- **Comparisons:** "How its times compare with today's other flights" and the card reasons compare on the same "no more than light bumps" figure.
+- **What changed as a result:**
+  - **No cruise comparisons by time of day.** The route table keeps the cruise's time-of-day windows as "completely smooth" shares only. Comparing them on the lead figure needs the MADIS archive re-processed.
+  - **JFK→LAX loses its landing-time reasons.** LAX's evening and afternoon landings differ only in light bumps (93.9% against 94.5% with no more than light bumps), so they stopped counting.
+  - **What still differs** shows up as reasons and caveats: JFK morning takeoffs (87% against 92%), BOS late-night landings (68% against 76%), and JFK evening takeoffs on JFK→DEN.
+- **Rating words** are unchanged and now say how they're set, in the sheets:
+  - **Cruise:** the "completely smooth" share (92 / 85 / 78 / 71%).
+  - **Takeoff & landing:** set against US airports, because "the first and last few minutes are bumpier than the cruise on almost every flight". This is the chance both ends are completely smooth, cut so about a fifth of US flights are Very smooth.
+- **The time of day no longer moves either word.** Ratings describe the route and the airports this month. What sets a departure apart is said on the card, so a rating can never disagree with the card's reasons.
+
+### 3. One way of talking about aircraft
+
+- **The rating is named by type:**
+  - **Wide-body jet** (`wide_body`).
+  - **Single-aisle jet** (`single_aisle`): a mainline jet with 100 seats or more.
+  - **Regional jet** (`regional`): under 100 seats, the E175 and CRJs.
+
+  It was "Large / Mid-size / Smaller jet" before.
+- **The card's relative line names the same class**: "A single-aisle jet, where most of today's flights are smaller regional jets". So AA 2247 now reads "Single-aisle jet" on its card, its pill, its flight page and the compare page.
+- **Analytics:** docs/ANALYTICS.md maps the old values to the new ones.
+
+### 4. "Smoothest for you" comes from what the card shows
+
+- **One calculation.** Each reason on a card carries points: the category's weight in the visitor's order × its strength. A reason at both ends of the flight counts double.
+- **Caveat.** A takeoff or landing time with clearly fewer flights with no more than light bumps shows as a muted line under the reasons ("Landings at BOS are calmer at other times of day"). It takes points away.
+- **The For you score** is that sum and nothing else. The sort follows it, and ties go to the cheaper flight.
+- **The mark** goes to the top score. Its other conditions are unchanged, and it never goes to a flight with a caveat.
+- **Every reason shows, up to three:** takeoff & landing, aircraft, and space & quiet, as one line. Two flights with the same visible lines always score, sort and mark alike.
+- **Why? says why a marked flight is first:** "Marked because its 2 reasons above count for the most of what you ranked highest among today's flights; 1 other flight counts the same."
+
+**Across the sweep** (420 route-days): the mark shows on 73% of route-days and marks 10% of flights, and 20% of days look "all about the same".
+
+### 5. The homepage sample
+
+- It's now the results card. It takes the first flight in the real For you order (usual priorities) that has a reason, using the results page's own `compareDay`, `compareForYou` and `smoothestForYou`.
+- On Dec 11 that's AA 341, Smoothest overall: a wide-body jet and a quieter cabin.
+- `d_sample_flight` gains `differences` and `smoothest_for_you`.
+
+### Tests
+
+`shared/scripts/check-day-compare.ts` now checks that:
+- nothing under `MIN_SAMPLE` prints a share, including a made-up day with a 1-flight window;
+- every figure leads with "no more than light bumps";
+- the same visible lines always get the same score, place and mark;
+- a marked flight has no caveat and says why;
+- the card's aircraft line names the rating's class;
+- no regional jet is called bigger than most.
+
+The banned-words scan also covers the home sample and the flight page's turbulence section.

@@ -1,5 +1,5 @@
 import { fareAt, type FlightOption } from "@preflight/shared/search";
-import { dayScore, type DayComparison } from "@preflight/shared/dayCompare";
+import { compareForYou, type DayComparison } from "@preflight/shared/dayCompare";
 import { rateFlight, type Rating, type RatingCategory } from "@preflight/shared/ratings";
 import type { RouteHistoryDay } from "@preflight/shared/routeHistory";
 import { hrefsFor, type RouteDay } from "@/lib/c/model";
@@ -23,7 +23,7 @@ export const D_SORT_LABELS: Record<DSortKey, string> = {
 };
 /** One calm line under the list saying what the order means. */
 export const D_SORT_ORDER_TEXT: Record<DSortKey, string> = {
-  foryou: "Sorted by what sets each flight apart on what matters to you; ties go to the cheaper flight.",
+  foryou: "Sorted by the reasons on each card, weighted by what matters to you; ties go to the cheaper flight.",
   cheapest: "Cheapest first.",
   fastest: "Shortest flight first.",
   departure: "Earliest departure first.",
@@ -105,10 +105,10 @@ export function applyDView(
   const shown = options.filter((option) => matchesView(option, view.filters, daysUntil));
   const fare = (o: FlightOption) => fareAt(o, daysUntil);
   const byDeparture = (a: FlightOption, b: FlightOption) => minutes(a.flight.departTime) - minutes(b.flight.departTime);
-  const score = (o: FlightOption) => dayScore(day.byKey.get(o.key), order);
   switch (view.sort) {
     case "foryou":
-      return shown.sort((a, b) => score(b) - score(a) || fare(a) - fare(b) || byDeparture(a, b));
+      // One calculation with the cards: the points of the reasons each card shows, then its neutral line (compareForYou).
+      return shown.sort((a, b) => compareForYou(day.byKey.get(a.key), day.byKey.get(b.key), order) || fare(a) - fare(b) || byDeparture(a, b));
     case "cheapest":
       return shown.sort((a, b) => fare(a) - fare(b) || byDeparture(a, b));
     case "fastest":

@@ -28,7 +28,7 @@ export const CATEGORY_SHORT: Record<RatingCategory, string> = {
   space: "Space & quiet",
 };
 
-/** One phrase for a pill: "Very smooth cruise", "Smooth takeoff & landing", "Large jet", "Roomy and quiet cabin". */
+/** One phrase for a pill: "Very smooth cruise", "Smooth takeoff & landing", "Wide-body jet", "Roomy and quiet cabin". */
 export function ratingPhrase(rating: Pick<Rating, "category" | "label">): string {
   switch (rating.category) {
     case "cruise":
