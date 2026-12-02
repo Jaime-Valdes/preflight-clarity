@@ -23,7 +23,11 @@ import "./d-offer-sunset.css";
 import "./d-night.css";
 
 const DESCRIPTION =
-  "Tell us what matters to you on a flight and see every nonstop flight rated in plain words for it: smooth cruise, smooth takeoff and landing, aircraft size, space and quiet. A prototype with illustrative data; nothing can be booked.";
+  "Tell us what matters to you on a flight and see every nonstop flight rated in plain words for it: smooth cruise, smooth takeoff and landing, aircraft size, space and quiet. A prototype: the turbulence history comes from real flight readings, prices and the 2-day forecast are illustrative, and nothing can be booked.";
+
+/** Version D's footer line (iteration 3): the turbulence history is real; the prices and the 2-day forecast are not yet. */
+const D_FOOTER_NOTE =
+  "Prototype · turbulence history from real flight readings (NOAA) · schedules from AeroDataBox where shown · prices and the 2-day forecast are illustrative · nothing can be booked";
 
 export const metadata: Metadata = {
   title: { default: "Find a smooth flight", template: "%s · Cloud9" },
@@ -75,7 +79,7 @@ export default function DLayout({ children }: { children: ReactNode }) {
           {children}
         </main>
         <CompareTray />
-        <Footer privacy />
+        <Footer privacy note={D_FOOTER_NOTE} />
         <DCompanion />
         <DMotionLayer />
         <DInterestPopup />

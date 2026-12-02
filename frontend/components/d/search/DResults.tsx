@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Info, MapPin, SlidersHorizontal, X } from "lucide-react";
+import { ArrowRight, ChevronDown, Info, MapPin, SlidersHorizontal, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import { getAirport } from "@preflight/shared/airports";
+import { compareDay, shownDifferences } from "@preflight/shared/dayCompare";
 import { CATEGORY_LABELS, orderByPriorities, type Rating } from "@preflight/shared/ratings";
 import type { FlightOption, SearchResults as DayResults } from "@preflight/shared/search";
 import { availabilityAt, daysToDeparture, hasLeft } from "@/components/c/common/availability";
@@ -34,6 +35,7 @@ import { scheduleAttribution } from "@/components/d/brand/attribution";
 import { D_LINK, D_PILL_OUTLINE, D_PILL_PRIMARY } from "@/components/d/brand/buttons";
 import { DRouteFares } from "@/components/d/fares/DRouteFares";
 import { CloudMascot } from "@/components/d/brand/CloudMascot";
+import { CATEGORY_SHORT } from "@/components/d/ratings/tone";
 import { DLoading } from "@/components/d/brand/Loading";
 import { cloudReact } from "@/components/d/cloud/react";
 import { animateOnce } from "@/components/d/motion/motion";
@@ -65,6 +67,7 @@ import { FlightDayPackPopIn } from "@/components/d/offer/FlightDayPackOffer";
 import { PrioritiesTuner, TUNE_TITLE_ID, type TuneClose } from "@/components/d/setup/PrioritiesSetup";
 import { markSearched } from "@/lib/d/landing";
 import { DResultCard } from "./DResultCard";
+import { DRouteSummary } from "./DRouteSummary";
 import { carryFor, signupContext, smoothestForYou } from "./marks";
 import { usePopOnChange } from "./usePopOnChange";
 
@@ -192,11 +195,13 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
   // Every flight's four ratings, once per day (deterministic: the same flight and date always rate the same).
   const ratings = useMemo(() => ratingsByKey(options, today, routeHistory), [options, today, routeHistory]);
   const { order } = priorities;
-  const shown = useMemo(() => applyDView(options, view, daysUntil, order, ratings), [options, view, daysUntil, order, ratings]);
+  // How the day's flights compare (docs/ITERATION_3.md): what sets each apart, the route summary, all about the same.
+  const dayCompare = useMemo(() => compareDay(options, ratings, routeHistory, date), [options, ratings, routeHistory, date]);
+  const shown = useMemo(() => applyDView(options, view, daysUntil, order, dayCompare), [options, view, daysUntil, order, dayCompare]);
   // "+$42 vs cheapest" is against the day's cheapest flight, whatever the filters — the same number the
   // flight page and the choice event use, so it never moves as filters come and go.
   const cheapest = useMemo(() => cheapestFare(options, daysUntil), [options, daysUntil]);
-  const smoothest = useMemo(() => smoothestForYou(shown, ratings, order), [shown, ratings, order]);
+  const smoothest = useMemo(() => smoothestForYou(shown, dayCompare, order), [shown, dayCompare, order]);
   const filterCount = dActiveFilterCount(view);
   const total = options.length;
   // No flights this day: is it the day, or does nobody fly this route nonstop at all? A provider that
@@ -253,6 +258,8 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
       airlines: next.filters.airlines.join(","),
       wide: next.filters.wide,
       listings,
+      // From iteration 3: the day's flights look about the same for smoothness (the route summary says so).
+      all_same: dayCompare.allSame,
     });
     startTransition(() => {
       setOptimisticView(next);
@@ -335,6 +342,8 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
           <h2 id="d-flights-title" className="sr-only">
             Flights
           </h2>
+
+          {ready && total > 0 ? <DRouteSummary summary={dayCompare.summary} className="mb-4" /> : null}
 
           <SortTabs keys={D_SORT_KEYS} labels={D_SORT_LABELS} value={view.sort} onChange={changeSort} />
 
@@ -435,7 +444,7 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
               />
             ) : (
               <>
-                <ol ref={listRef} aria-label="Flights" aria-describedby={ORDER_ID} className="flex flex-col gap-6">
+                <ol ref={listRef} aria-label="Flights" aria-describedby={ORDER_ID} className="flex flex-col gap-5 sm:gap-6">
                   {shown.map((option, index) => {
                     // The flight's own airports: a long flight "from LGA" leaves from JFK, and is one flight either way.
                     const item: CompareItem = {
@@ -457,6 +466,8 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
                           item={item}
                           daysUntil={daysUntil}
                           ratings={orderByPriorities(ratings.get(option.key) ?? NO_RATINGS, order)}
+                          comparison={dayCompare.byKey.get(option.key)}
+                          differences={shownDifferences(dayCompare.byKey.get(option.key), order)}
                           cheapest={cheapest}
                           smoothestForYou={smoothest.has(option.key)}
                           chosen={priorities.chosen}
@@ -572,7 +583,31 @@ function PrioritiesStrip({ priorities, open, onOpenChange }: { priorities: Prior
   }
   const { chosen, order } = priorities;
   const headingId = "d-rated-for";
+  // Phones (iteration 3): one line until it is opened, so the first flight sits higher on the screen. The card
+  // opens in full when the line is tapped, and stays open while its back (the tuner) is showing.
+  const [expanded, setExpanded] = useState(false);
+  const full = expanded || open;
   return (
+    <>
+      {full ? null : (
+        <button
+          type="button"
+          aria-expanded={false}
+          aria-controls="d-rated-card"
+          onClick={() => setExpanded(true)}
+          className="flex min-h-12 w-full items-center gap-2.5 rounded-[20px] bg-surface py-1.5 pl-3 pr-4 text-left shadow-soft sm:hidden"
+        >
+          <CloudMascot data-cloud-home className="w-8 shrink-0" />
+          <span className="min-w-0 flex-1 truncate text-[14px] leading-snug">
+            <span className="font-extrabold text-ink">{chosen ? "Rated for you" : "Rated in the usual order"}:</span>{" "}
+            <span className="text-ink-soft">{order.map((c) => CATEGORY_SHORT[c]).join(" · ")}</span>
+          </span>
+          <ChevronDown aria-hidden className="size-4 shrink-0 text-ink" />
+          <span className="sr-only">Show what the flights are rated for</span>
+        </button>
+      )}
+    {/* The wrapper hides the card on phones until it is opened: the flip's own display (d-results.css) outranks a utility. */}
+    <div id="d-rated-card" className={full ? undefined : "max-sm:hidden"}>
     <div className="d-results-flip" data-turned={open ? "" : undefined}>
       <div className="d-results-flip-card">
         <section
@@ -586,7 +621,7 @@ function PrioritiesStrip({ priorities, open, onOpenChange }: { priorities: Prior
               {chosen ? "Rated for you" : "Rated in the usual order"}
             </h2>
             <p className="mt-0.5 text-[13px] leading-snug text-ink-mute">
-              {chosen ? "Every flight is scored in your order:" : "Every flight is scored in this order:"}
+              {chosen ? "Every flight is rated in your order:" : "Every flight is rated in this order:"}
             </p>
             <ol className="mt-2 grid gap-1">
               {order.map((category, i) => (
@@ -630,6 +665,8 @@ function PrioritiesStrip({ priorities, open, onOpenChange }: { priorities: Prior
         </div>
       </div>
     </div>
+    </div>
+    </>
   );
 }
 

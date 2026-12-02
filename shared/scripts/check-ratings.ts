@@ -52,6 +52,7 @@ import {
   C,
   CELLS,
   MIN_WINDOW_FLIGHTS,
+  contrastWindow,
   WEATHER_CELLS,
   airportFigures,
   WINDOWS,
@@ -367,9 +368,12 @@ for (const [o, d] of routes) {
             check((numberOf(cruise, "Flights counted") ?? "").startsWith(h.flights.toLocaleString("en-US")), `${mtag}: flights counted "${numberOf(cruise, "Flights counted")}" vs ${h.flights}`);
             check(numberOf(cruise, "Calmest time of day") === (h.calmest ? WINDOW_LABELS[h.calmest] : "No clear difference"), `${mtag}: calmest "${numberOf(cruise, "Calmest time of day")}" vs ${h.calmest}`);
             check(cruise.factors[0]?.title === "Flights along this route" && cruise.factors[0].detail.includes(`${h.flights.toLocaleString("en-US")} flights`), `${mtag}: first factor "${cruise.factors[0]?.detail}"`);
-            // The rating is the route's share, moved toward this departure's window when it has enough flights.
-            const w = h.windows[windowOf(hourOf(f.departTime))];
-            const s = w.flights >= MIN_WINDOW_FLIGHTS ? (w.flights * w.smoothPct + MIN_WINDOW_FLIGHTS * h.smoothPct) / (w.flights + MIN_WINDOW_FLIGHTS) : h.smoothPct;
+            // The rating is the route's share, moved toward this departure's window when it has enough flights and really
+            // differs from the rest of the day (contrastWindow, docs/ITERATION_3.md).
+            const wi = windowOf(hourOf(f.departTime));
+            const w = h.windows[wi];
+            const moves = w.flights >= MIN_WINDOW_FLIGHTS && (contrastWindow(h.windows, wi)?.verdict ?? 0) !== 0;
+            const s = moves ? (w.flights * w.smoothPct + MIN_WINDOW_FLIGHTS * h.smoothPct) / (w.flights + MIN_WINDOW_FLIGHTS) : h.smoothPct;
             const expected = s >= 92 ? 4 : s >= 85 ? 3 : s >= 78 ? 2 : s >= 71 ? 1 : 0;
             check(cruise.value === expected, `${mtag}: cruise ${cruise.tier} for a measured ${s.toFixed(1)}%`);
             check((cruise.source ?? "").includes("NOAA MADIS") && ratings.slice(1).every((r) => r.source === undefined), `${mtag}: the source is on the measured cruise rating only`);
@@ -655,7 +659,8 @@ check(rateFlight({ option: edge, today: "2027-03-11" })[0].basis === "forecast",
   check(isRouteHistoryDay(day) && isRouteHistoryDay(JSON.parse(JSON.stringify(day))) && Object.keys(day.airports ?? {}).join() === "JFK,LAX", `the day carries both airports: ${Object.keys(day.airports ?? {})}`);
   const share = (fig: NonNullable<typeof jfk>["departures"], hour: number) => {
     const w = fig!.windows[windowOf(hour)];
-    return w.flights >= MIN_WINDOW_FLIGHTS ? (w.flights * w.smoothPct + MIN_WINDOW_FLIGHTS * fig!.smoothPct) / (w.flights + MIN_WINDOW_FLIGHTS) : fig!.smoothPct;
+    const moves = w.flights >= MIN_WINDOW_FLIGHTS && (contrastWindow(fig!.windows, windowOf(hour))?.verdict ?? 0) !== 0;
+    return moves ? (w.flights * w.smoothPct + MIN_WINDOW_FLIGHTS * fig!.smoothPct) / (w.flights + MIN_WINDOW_FLIGHTS) : fig!.smoothPct;
   };
   const laxJan = airportFigures(t, "LAX", 1)!;
   const byHour: Array<[number, number]> = [];

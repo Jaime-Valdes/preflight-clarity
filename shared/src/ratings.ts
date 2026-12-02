@@ -108,6 +108,7 @@ import {
   WINDOW_LABELS,
   WINDOW_WORDS,
   airportHistoryFor,
+  contrastWindow,
   routeHistoryFor,
   routeHistorySource,
   shareText,
@@ -507,6 +508,16 @@ const US_TYPICAL_SMOOTH_PCT = 90;
 
 const smoothValue = (s: number) => (s >= 92 ? 4 : s >= 85 ? 3 : s >= 78 ? 2 : s >= 71 ? 1 : 0);
 
+/** The measured cruise rating's words for a route's smooth share ("Moderate"), on the same cut-offs as the cards. */
+export function cruiseLabelFor(smoothPct: number): string {
+  return SMOOTH_LABELS[SMOOTH_TIERS[smoothValue(smoothPct)]];
+}
+
+/** The measured takeoff & landing words for the chance both ends were smooth (percent), on APPROACH_CUTS. */
+export function takeoffLandingLabelFor(bothPct: number): string {
+  return SMOOTH_LABELS[SMOOTH_TIERS[approachMeasuredValue(bothPct)]];
+}
+
 interface RouteReason {
   penalty: number;
   /** "runs along the jet stream in winter, when it blows strongest" */
@@ -587,27 +598,28 @@ function rateCruiseMeasured(f: Flight, h: RouteHistoryFigures, day: RouteHistory
 
   let s = h.smoothPct;
   let todDetail: string;
-  let todEffect: Effect = "neutral";
+  // The time of day moves the rating only when it really differs from the rest of the day (contrastWindow), so a
+  // window a fraction of a point off the route's share never tips a flight across a tier on its own.
+  const contrast = contrastWindow(h.windows, windowOf(hour));
+  const moves = contrast !== null && contrast.verdict !== 0;
   if (w && w.flights >= MIN_WINDOW_FLIGHTS) {
-    s = (w.flights * w.smoothPct + MIN_WINDOW_FLIGHTS * h.smoothPct) / (w.flights + MIN_WINDOW_FLIGHTS);
+    if (moves) s = (w.flights * w.smoothPct + MIN_WINDOW_FLIGHTS * h.smoothPct) / (w.flights + MIN_WINDOW_FLIGHTS);
     const these = `${shareText(w.smoothPct, true)} of ${withCommas(w.flights)} flights along this route ${WINDOW_HOURS[w.window]} had a smooth cruise`;
     if (h.calmest === w.window) {
       todDetail = `${tod} departure — the smoothest time of day on this route: ${these}`;
-      todEffect = "up";
     } else if (h.calmest) {
       todDetail = `${tod} departure — ${these}; flights ${WINDOW_WORDS[h.calmest]} were a little smoother`;
-      todEffect = w.smoothPct <= h.smoothPct - 3 ? "down" : "neutral";
     } else if (Math.abs(w.smoothPct - h.smoothPct) >= 3) {
       // Not clearly different by the calmest-window test, but far enough off to say so in numbers rather than "much like".
       todDetail = `${tod} departure — ${these}, against ${shareText(h.smoothPct, true)} across the day`;
-      todEffect = w.smoothPct < h.smoothPct ? "down" : "up";
     } else {
       todDetail = `${tod} departure — much like the rest of the day on this route: ${these}`;
     }
   } else {
     todDetail = `${tod} departure — too few flights at this time of day to compare it with the rest of the day`;
   }
-  factors.push({ title: "Time of day", detail: todDetail, effect: todEffect });
+  // The marker says whether the time of day moved the rating, and in which direction it did.
+  factors.push({ title: "Time of day", detail: todDetail, effect: moves ? (contrast!.verdict > 0 ? "up" : "down") : "neutral" });
 
   if (h.where) {
     factors.push({
@@ -955,7 +967,10 @@ function endShare(own: EndFigures | null, national: EndFigures | null, hour: num
   const figures = own ?? national;
   if (!figures) return null;
   const w = figures.windows[windowOf(hour)];
-  const value = w.flights >= MIN_WINDOW_FLIGHTS ? (w.flights * w.smoothPct + MIN_WINDOW_FLIGHTS * figures.smoothPct) / (w.flights + MIN_WINDOW_FLIGHTS) : figures.smoothPct;
+  // As the cruise: the time of day moves the share only when it really differs from the rest of the day there.
+  const contrast = contrastWindow(figures.windows, windowOf(hour));
+  const moves = w.flights >= MIN_WINDOW_FLIGHTS && contrast !== null && contrast.verdict !== 0;
+  const value = moves ? (w.flights * w.smoothPct + MIN_WINDOW_FLIGHTS * figures.smoothPct) / (w.flights + MIN_WINDOW_FLIGHTS) : figures.smoothPct;
   return { value, figures, own: own !== null, window: w.window };
 }
 

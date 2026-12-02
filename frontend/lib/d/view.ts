@@ -1,5 +1,6 @@
 import { fareAt, type FlightOption } from "@preflight/shared/search";
-import { forYouScore, rateFlight, type Rating, type RatingCategory } from "@preflight/shared/ratings";
+import { dayScore, type DayComparison } from "@preflight/shared/dayCompare";
+import { rateFlight, type Rating, type RatingCategory } from "@preflight/shared/ratings";
 import type { RouteHistoryDay } from "@preflight/shared/routeHistory";
 import { hrefsFor, type RouteDay } from "@/lib/c/model";
 import { defaultSortFor, matchesView, parseView, viewParams, type Bounds, type ResultsView } from "@/components/c/search/view";
@@ -22,7 +23,7 @@ export const D_SORT_LABELS: Record<DSortKey, string> = {
 };
 /** One calm line under the list saying what the order means. */
 export const D_SORT_ORDER_TEXT: Record<DSortKey, string> = {
-  foryou: "Sorted for what matters to you; ties go to the cheaper flight.",
+  foryou: "Sorted by what sets each flight apart on what matters to you; ties go to the cheaper flight.",
   cheapest: "Cheapest first.",
   fastest: "Shortest flight first.",
   departure: "Earliest departure first.",
@@ -89,20 +90,22 @@ function minutes(time: string): number {
 
 /**
  * The options that pass the filters, in the view's order. "For you" ranks by
- * the priorities-weighted rating score, then the cheaper fare, then departure
- * time, so the list is stable and ties favour the cheaper flight.
+ * what sets each flight apart from the day's others, weighted by the visitor's
+ * priorities (dayScore: the same score the cards' "Smoothest for you" uses), then
+ * the cheaper fare, then departure time, so the list is stable and ties favour the
+ * cheaper flight.
  */
 export function applyDView(
   options: readonly FlightOption[],
   view: DResultsView,
   daysUntil: number,
   order: readonly RatingCategory[],
-  ratings: Map<string, Rating[]>,
+  day: DayComparison,
 ): FlightOption[] {
   const shown = options.filter((option) => matchesView(option, view.filters, daysUntil));
   const fare = (o: FlightOption) => fareAt(o, daysUntil);
   const byDeparture = (a: FlightOption, b: FlightOption) => minutes(a.flight.departTime) - minutes(b.flight.departTime);
-  const score = (o: FlightOption) => forYouScore(ratings.get(o.key) ?? [], order);
+  const score = (o: FlightOption) => dayScore(day.byKey.get(o.key), order);
   switch (view.sort) {
     case "foryou":
       return shown.sort((a, b) => score(b) - score(a) || fare(a) - fare(b) || byDeparture(a, b));

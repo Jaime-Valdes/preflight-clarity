@@ -2,7 +2,9 @@
 
 import { Check, Heart } from "lucide-react";
 import { useState } from "react";
+import { compareDay, differenceKinds, smoothestForYou, smoothRank } from "@preflight/shared/dayCompare";
 import { priceRank, type Rating, type RatingCategory } from "@preflight/shared/ratings";
+import type { RouteHistoryDay } from "@preflight/shared/routeHistory";
 import { fareAt, type FlightOption } from "@preflight/shared/search";
 import { D_PILL_PRIMARY, D_PILL_SELECTED } from "@/components/d/brand/buttons";
 import { cloudReact } from "@/components/d/cloud/react";
@@ -46,6 +48,8 @@ interface ChooseButtonProps {
   daysUntil: number;
   /** The flight's four ratings, in any order. */
   ratings: readonly Rating[];
+  /** The day's measured history (the day store's), for how the flight compares with the day's others (dayStanding). */
+  history: RouteHistoryDay | null | undefined;
   /** The visitor's priority order (logged as `priorities`). */
   order: readonly RatingCategory[];
   /** 1-based place in the results list the flight was opened from; null elsewhere. */
@@ -72,13 +76,40 @@ export function tierProps(ratings: readonly Rating[]): {
   };
 }
 
+/**
+ * How the flight stands among the day's flights for this visitor (docs/ITERATION_3.md), as analytics properties
+ * (d_flight_view, d_flight_chosen): the differences its results card shows (comma-separated kinds, "" for the
+ * neutral line), its rank on the For you score (1 = best, ties share it) among how many, whether it is marked
+ * "Smoothest for you" among them, and whether the day's flights look about the same for smoothness. The ranks are
+ * null when the flight is not among `options` (it has left).
+ */
+export function dayStanding(
+  key: string,
+  options: readonly FlightOption[],
+  history: RouteHistoryDay | null | undefined,
+  date: string,
+  order: readonly RatingCategory[],
+): { differences: string; smooth_rank: number | null; smooth_rank_of: number; smoothest_for_you: boolean; day_all_same: boolean } {
+  // The ratings only feed the route summary's fallback words, which nothing here reads.
+  const day = compareDay(options, new Map(), history, date);
+  const keys = options.map((o) => o.key);
+  const listed = keys.includes(key);
+  return {
+    differences: differenceKinds(day.byKey.get(key), order),
+    smooth_rank: listed ? smoothRank(key, keys, day, order) : null,
+    smooth_rank_of: keys.length,
+    smoothest_for_you: listed && smoothestForYou(keys, day, order).has(key),
+    day_all_same: day.allSame,
+  };
+}
+
 /** Where a fare stands among the day's fares: its rank (1 = cheapest, ties share it) and the dollars over the cheapest. */
 export function priceStanding(price: number, fares: readonly number[]): { price_rank: number; dollars_over_cheapest: number } {
   const cheapest = fares.length ? Math.min(...fares) : price;
   return { price_rank: priceRank(fares, price), dollars_over_cheapest: Math.max(0, price - cheapest) };
 }
 
-export function ChooseButton({ item, option, options, daysUntil, ratings, order, position, from, size = "md", className }: ChooseButtonProps) {
+export function ChooseButton({ item, option, options, daysUntil, ratings, history, order, position, from, size = "md", className }: ChooseButtonProps) {
   // The pick for this route and day, if any: this flight (chosen) or another one (which a pick here replaces).
   const current = useChoice(item);
   const chosen = current === itemId(item);
@@ -112,6 +143,7 @@ export function ChooseButton({ item, option, options, daysUntil, ratings, order,
       priorities: orderKey(order),
       chosen: next,
       replaced_key: replaced,
+      ...dayStanding(item.key, options, history, item.date, order),
     });
     setAnnouncement(
       next ? `${option.flight.flightNumber} noted as your pick. Nothing is booked.` : `Pick withdrawn for ${option.flight.flightNumber}.`,

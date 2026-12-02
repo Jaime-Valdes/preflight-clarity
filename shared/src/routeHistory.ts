@@ -205,6 +205,65 @@ function calmestOf(byWindow: ReadonlyArray<readonly [number, number]>): TimeWind
   return n2 >= MIN_WINDOW_FLIGHTS && se > 0 && (s1 / n1 - s2 / n2) / se >= CALMEST_Z ? WINDOWS[best] : null;
 }
 
+/**
+ * When a time of day really differs (docs/ITERATION_3.md): at least DIFF_MIN_PP points apart, at least
+ * DIFF_MIN_FLIGHTS flights on each side, and a two-proportion test at 95% (|z| ≥ DIFF_Z). Below that the
+ * times are "about the same": one December of readings, flights on the same stormy day are not independent.
+ */
+export const DIFF_MIN_PP = 5;
+export const DIFF_MIN_FLIGHTS = 50;
+export const DIFF_Z = 1.96;
+
+/** One time of day against others: its share and flights, the others' pooled share and flights, and the verdict. */
+export interface WindowContrast {
+  window: TimeWindow;
+  /** One decimal. */
+  mine: number;
+  flights: number;
+  /** One decimal: the other windows pooled. */
+  rest: number;
+  restFlights: number;
+  /** 1: clearly smoother, -1: clearly less smooth, 0: about the same (or too few flights to say). */
+  verdict: -1 | 0 | 1;
+  /** Why it is 0: "close" (under DIFF_MIN_PP apart), "few" (too few flights), "chance" (could be chance); null when it is not 0. */
+  same: "close" | "few" | "chance" | null;
+}
+
+/**
+ * A window (index into WINDOWS) against the pooled `others` (indexes; every other window when left out),
+ * or null when there is nothing to compare it with (no other window has flights).
+ */
+export function contrastWindow(windows: readonly WindowFigure[], index: number, others?: Iterable<number>): WindowContrast | null {
+  const mine = windows[index];
+  if (!mine) return null;
+  const pool = others ? [...new Set(others)] : windows.map((_, i) => i);
+  let n = 0;
+  let s = 0;
+  for (const i of pool) {
+    if (i === index || !windows[i]) continue;
+    n += windows[i].flights;
+    s += (windows[i].flights * windows[i].smoothPct) / 100;
+  }
+  if (n === 0) return null;
+  const p1 = mine.smoothPct / 100;
+  const p2 = s / n;
+  const gap = (p1 - p2) * 100;
+  const p = (mine.flights * p1 + s) / (mine.flights + n);
+  const se = mine.flights > 0 ? Math.sqrt(p * (1 - p) * (1 / mine.flights + 1 / n)) : 0;
+  const z = se > 0 ? (p1 - p2) / se : 0;
+  const same: WindowContrast["same"] =
+    Math.abs(gap) < DIFF_MIN_PP ? "close" : mine.flights < DIFF_MIN_FLIGHTS || n < DIFF_MIN_FLIGHTS ? "few" : Math.abs(z) < DIFF_Z ? "chance" : null;
+  return {
+    window: mine.window,
+    mine: mine.smoothPct,
+    flights: mine.flights,
+    rest: Math.round(p2 * 1000) / 10,
+    restFlights: n,
+    verdict: same ? 0 : gap > 0 ? 1 : -1,
+    same,
+  };
+}
+
 /** The route's figures for a direction and calendar month (1–12), or null when too few flights were measured along it. */
 export function routeFigures(table: RouteHistoryTable, origin: string, destination: string, month: number): RouteHistoryFigures | null {
   if (origin === destination) return null;

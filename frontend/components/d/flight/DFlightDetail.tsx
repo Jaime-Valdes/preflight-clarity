@@ -42,7 +42,7 @@ import { priceDeltaText, ratingsByKey } from "@/lib/d/view";
 import { useRouteDay } from "@/lib/flights/store";
 import { useNowMs } from "@/lib/hooks";
 import { cn } from "@/lib/cn";
-import { ChooseButton, priceStanding, tierProps } from "./ChooseButton";
+import { ChooseButton, dayStanding, priceStanding, tierProps } from "./ChooseButton";
 import { DAirlineSection, DOnTimeContext } from "./DAirlineSection";
 import { DRouteHistoryContext, DTurbulenceSection, dTurbulenceTeaser } from "./DTurbulenceSection";
 import { DFlightHeader } from "./DFlightHeader";
@@ -177,6 +177,8 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
   const isCheapest = standing.dollars_over_cheapest === 0;
   const delta = priceDeltaText(price, fares.length ? Math.min(...fares) : null);
   const tiers = tierProps(ratings);
+  // How it stands among the day's flights for this visitor (iteration 3), in the same words its results card used.
+  const standingOnDay = useMemo(() => dayStanding(option.key, live, routeHistory, day.date, priorities.order), [option.key, live, routeHistory, day.date, priorities.order]);
   useEffect(() => {
     track("d_flight_view", {
       key: option.key,
@@ -194,6 +196,11 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
       price_rank: standing.price_rank,
       dollars_over_cheapest: standing.dollars_over_cheapest,
       listings,
+      differences: standingOnDay.differences,
+      smooth_rank: standingOnDay.smooth_rank,
+      smooth_rank_of: standingOnDay.smooth_rank_of,
+      smoothest_for_you: standingOnDay.smoothest_for_you,
+      day_all_same: standingOnDay.day_all_same,
     });
   }, [
     option.key,
@@ -211,6 +218,12 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
     standing.price_rank,
     standing.dollars_over_cheapest,
     listings,
+    // The fields, not the object: `live` is rebuilt as the clock moves on a departure day.
+    standingOnDay.differences,
+    standingOnDay.smooth_rank,
+    standingOnDay.smooth_rank_of,
+    standingOnDay.smoothest_for_you,
+    standingOnDay.day_all_same,
   ]);
 
   // What the section bodies keep for this flight (the chosen seat…); see useFlightState.
@@ -282,6 +295,7 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
       options={live}
       daysUntil={daysUntil}
       ratings={ratings}
+      history={routeHistory}
       order={priorities.order}
       position={position}
       from="flight"

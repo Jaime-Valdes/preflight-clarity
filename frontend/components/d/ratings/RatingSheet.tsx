@@ -41,6 +41,17 @@ const EFFECT: Record<RatingFactor["effect"], { icon: typeof ArrowUp; className: 
 
 const EYEBROW = "mt-5 text-[12px] font-bold uppercase tracking-[0.08em] text-ink-mute";
 
+/**
+ * The sheet's footnote when nothing in the rating is measured (docs/ITERATION_3.md): what it does rest on. Measured
+ * ratings show their source instead. The 2-day forecast is still the prototype's own, so it says so.
+ */
+const UNMEASURED_NOTE: Record<Rating["basis"], string> = {
+  history: "Too few turbulence readings for this route, so this comes from the route itself and the season.",
+  forecast: "Prototype · the 2-day forecast is illustrative until a real forecast feed is connected.",
+  aircraft: "From the scheduled aircraft type and published figures for it. The aircraft can change until departure.",
+  cabin: "Seat sizes are typical for the airline; how full a flight usually is comes from typical travel patterns, not bookings.",
+};
+
 export function RatingSheet({ rating, flightLabel, onClose }: RatingSheetProps) {
   const tone = D_TIER[dTierTone(rating)];
   return (
@@ -107,7 +118,7 @@ export function RatingSheet({ rating, flightLabel, onClose }: RatingSheetProps) 
           {rating.source}. {rating.definition ?? SMOOTH_DEFINITION}
         </p>
       ) : (
-        <p className="mt-4 text-xs leading-relaxed text-ink-mute">Prototype · illustrative data. A real product would draw these from past flights, published schedules and the week&rsquo;s forecasts.</p>
+        <p className="mt-4 text-xs leading-relaxed text-ink-mute">{UNMEASURED_NOTE[rating.basis]}</p>
       )}
     </Sheet>
   );

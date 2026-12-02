@@ -530,6 +530,7 @@ export function DCompareTable({ columns, names, onRemove }: CompareTableProps) {
                         options={dayOptions.get(c.id) ?? [c.option]}
                         daysUntil={c.daysUntil}
                         ratings={ratings.get(c.id) ?? []}
+                        history={readRouteDay(c.item).routeHistory}
                         order={order}
                         position={null}
                         from="compare"
