@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 };
 
 /**
- * /d/search?from=JFK&to=LAX&date=2026-11-26[&sort=foryou|cheapest|fastest|departure][&dep_from=0600&dep_to=1030&max_price=250&airline=…&wide=1]
+ * /d/search?from=JFK&to=LAX&date=2026-11-26[&sort=foryou|fastest|departure][&dep_from=0600&dep_to=1030&airline=…&wide=1]
  * — one route and day in version D, rated for what matters to the visitor.
  * A static shell: the client reads the query string inside this Suspense
  * boundary and generates the day's flights. Other parameters in the link

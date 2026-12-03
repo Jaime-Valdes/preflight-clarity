@@ -1,4 +1,4 @@
-import { fareAt, type FlightOption } from "@preflight/shared/search";
+import type { FlightOption } from "@preflight/shared/search";
 import { compareForYou, type DayComparison } from "@preflight/shared/dayCompare";
 import { rateFlight, type Rating, type RatingCategory } from "@preflight/shared/ratings";
 import type { RouteHistoryDay } from "@preflight/shared/routeHistory";
@@ -6,25 +6,26 @@ import { hrefsFor, type RouteDay } from "@/lib/c/model";
 import { defaultSortFor, matchesView, parseView, viewParams, type Bounds, type ResultsView } from "@/components/c/search/view";
 
 /*
- * Version D's results view (docs/ITERATION_2.md): the same hard filters as
- * version C (departure window, highest fare, airlines, wide-body) with D's own
- * sort — "For you" follows the visitor's priorities — and no smoothness-score
- * filter (D never shows the score as a headline). Pure; the URL is the state.
+ * Version D's results view (docs/ITERATION_2.md): version C's hard filters
+ * (departure window, airlines, wide-body) with D's own sort — "For you" follows
+ * the visitor's priorities — and no smoothness-score filter (D never shows the
+ * score as a headline). No per-flight fares (docs/ITERATION_3.md, Part C,
+ * option b): no Cheapest sort and no highest-fare filter; an old link's
+ * ?sort=cheapest falls back to For you and its ?max_price is ignored. Pure;
+ * the URL is the state.
  */
 
-export type DSortKey = "foryou" | "cheapest" | "fastest" | "departure";
-export const D_SORT_KEYS: readonly DSortKey[] = ["foryou", "cheapest", "fastest", "departure"];
+export type DSortKey = "foryou" | "fastest" | "departure";
+export const D_SORT_KEYS: readonly DSortKey[] = ["foryou", "fastest", "departure"];
 export const D_DEFAULT_SORT: DSortKey = "foryou";
 export const D_SORT_LABELS: Record<DSortKey, string> = {
   foryou: "For you",
-  cheapest: "Cheapest",
   fastest: "Fastest",
   departure: "Departure time",
 };
 /** One calm line under the list saying what the order means. */
 export const D_SORT_ORDER_TEXT: Record<DSortKey, string> = {
-  foryou: "Sorted by the reasons on each card, weighted by what matters to you; ties go to the cheaper flight.",
-  cheapest: "Cheapest first.",
+  foryou: "Sorted by the reasons on each card, weighted by what matters to you; ties go to the earlier flight.",
   fastest: "Shortest flight first.",
   departure: "Earliest departure first.",
 };
@@ -46,7 +47,7 @@ export function parseDSort(value: string | null): DSortKey {
 /** The view in the query string (unknown values fall back; limits at the day's edges are dropped like C's). */
 export function parseDView(params: Params, scores: boolean, bounds?: Bounds): DResultsView {
   const filters = parseView(params, scores, bounds);
-  return { filters: { ...filters, sort: defaultSortFor(scores), min: 0 }, sort: parseDSort(params.get("sort")) };
+  return { filters: { ...filters, sort: defaultSortFor(scores), min: 0, maxPrice: null }, sort: parseDSort(params.get("sort")) };
 }
 
 /** Query parameters for a view (defaults dropped). */
@@ -70,7 +71,7 @@ export function dWithoutFilters(view: DResultsView): DResultsView {
 
 export function dActiveFilterCount(view: DResultsView): number {
   const f = view.filters;
-  return (f.depFrom !== null ? 1 : 0) + (f.depTo !== null ? 1 : 0) + (f.maxPrice !== null ? 1 : 0) + (f.airlines.length ? 1 : 0) + (f.wide ? 1 : 0);
+  return (f.depFrom !== null ? 1 : 0) + (f.depTo !== null ? 1 : 0) + (f.airlines.length ? 1 : 0) + (f.wide ? 1 : 0);
 }
 
 /**
@@ -92,8 +93,7 @@ function minutes(time: string): number {
  * The options that pass the filters, in the view's order. "For you" ranks by
  * what sets each flight apart from the day's others, weighted by the visitor's
  * priorities (dayScore: the same score the cards' "Smoothest for you" uses), then
- * the cheaper fare, then departure time, so the list is stable and ties favour the
- * cheaper flight.
+ * departure time, so the list is stable.
  */
 export function applyDView(
   options: readonly FlightOption[],
@@ -103,33 +103,14 @@ export function applyDView(
   day: DayComparison,
 ): FlightOption[] {
   const shown = options.filter((option) => matchesView(option, view.filters, daysUntil));
-  const fare = (o: FlightOption) => fareAt(o, daysUntil);
   const byDeparture = (a: FlightOption, b: FlightOption) => minutes(a.flight.departTime) - minutes(b.flight.departTime);
   switch (view.sort) {
     case "foryou":
-      // One calculation with the cards: the points of the reasons each card shows, then its neutral line (compareForYou).
-      return shown.sort((a, b) => compareForYou(day.byKey.get(a.key), day.byKey.get(b.key), order) || fare(a) - fare(b) || byDeparture(a, b));
-    case "cheapest":
-      return shown.sort((a, b) => fare(a) - fare(b) || byDeparture(a, b));
+      // One calculation with the cards: the points of the reasons each card shows, less what counts against it (compareForYou).
+      return shown.sort((a, b) => compareForYou(day.byKey.get(a.key), day.byKey.get(b.key), order) || byDeparture(a, b));
     case "fastest":
-      return shown.sort((a, b) => a.flight.blockMin - b.flight.blockMin || fare(a) - fare(b) || byDeparture(a, b));
+      return shown.sort((a, b) => a.flight.blockMin - b.flight.blockMin || byDeparture(a, b));
     case "departure":
       return shown.sort(byDeparture);
   }
-}
-
-/** The cheapest fare among the options on the day (null with none). */
-export function cheapestFare(options: readonly FlightOption[], daysUntil: number): number | null {
-  let min: number | null = null;
-  for (const option of options) {
-    const fare = fareAt(option, daysUntil);
-    if (min === null || fare < min) min = fare;
-  }
-  return min;
-}
-
-/** "+$42 vs cheapest" for the card, "Cheapest" at the floor. */
-export function priceDeltaText(fare: number, cheapest: number | null): string {
-  if (cheapest === null || fare <= cheapest) return "Cheapest";
-  return `+$${(fare - cheapest).toLocaleString("en-US")} vs cheapest`;
 }

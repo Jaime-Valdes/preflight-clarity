@@ -7,7 +7,7 @@ import { displayAircraftName } from "@preflight/shared/aircraft";
 import { addDays, formatDuration, formatTime12 } from "@preflight/shared/dates";
 import { onTimeDetail, onTimeMissing, onTimeSource } from "@preflight/shared/onTime";
 import { aircraftClass, aircraftClassLabel, forYouScore, rateFlight, type Rating, type RatingCategory } from "@preflight/shared/ratings";
-import { fareAt, type FlightOption } from "@preflight/shared/search";
+import type { FlightOption } from "@preflight/shared/search";
 import { AirlineMark } from "@/components/c/common/AirlineMark";
 import { hasLeft } from "@/components/c/common/availability";
 import type { CompareTableProps } from "@/components/c/compare/ComparePage";
@@ -17,8 +17,6 @@ import {
   flightTags,
   isFlightColumn,
   leaders,
-  openSeat,
-  smoothestZone,
   spoken,
   unavailableNote,
   type Column,
@@ -38,10 +36,8 @@ import { FlightDayPackModal } from "@/components/d/offer/FlightDayPackOffer";
 import { animateOnce } from "@/components/d/motion/motion";
 import { RatingButton } from "@/components/d/ratings/RatingSheet";
 import { CATEGORY_SHORT } from "@/components/d/ratings/tone";
-import { formatFare } from "@/lib/c/format";
 import { onTimeFor } from "@/lib/d/onTime";
 import { usePriorities } from "@/lib/d/priorities";
-import { priceDeltaText } from "@/lib/d/view";
 import { readRouteDay } from "@/lib/flights/store";
 import type { FlightSource } from "@/lib/flights/source";
 import { useNowMs } from "@/lib/hooks";
@@ -49,9 +45,9 @@ import { cn } from "@/lib/cn";
 
 /*
  * Version D's compare table (docs/ITERATION_2.md): 2–3 flights side by side —
- * a header per flight, the fare with its difference to the cheapest of them,
+ * a header per flight (no fare: docs/ITERATION_3.md, Part C, option b),
  * the four ratings in the visitor's order (each a tile that opens its detail
- * sheet), schedule, aircraft, airline, who flies it, the best seat, and "I'd
+ * sheet), schedule, aircraft, airline, who flies it, where to sit, and "I'd
  * pick this flight" per column. No score ring and no timeline chart. On
  * phones two columns fit at 390 px; a third scrolls sideways inside the
  * table, never the page. Same props as version C's table, so ComparePage can
@@ -62,7 +58,7 @@ import { cn } from "@/lib/cn";
  * sunlit badge on their band, a badge per category, full-width tier tiles); the
  * cloud lives in the label column's corner, which belongs to no flight. Every
  * flight column is built from the same cells with the same classes: nothing here
- * is styled by a flight's rating, price, airline or place in the list. The cells'
+ * is styled by a flight's rating, airline or place in the list. The cells'
  * paddings, the bands, the hairlines and the arrival are in app/d/d-compare.css.
  */
 
@@ -96,7 +92,7 @@ function todayFor(column: FlightColumn): string {
   return addDays(column.item.date, -column.daysUntil);
 }
 
-/** Every flight on the column's day through the tool's source (the page waited for every day), for the pick's price rank. */
+/** Every flight on the column's day through the tool's source (the page waited for every day), for how the pick stands among them. */
 function optionsOn(column: FlightColumn, source: FlightSource): readonly FlightOption[] {
   try {
     return source.searchFlights({ origin: column.item.origin, destination: column.item.destination, date: column.item.date })?.options ?? [column.option];
@@ -146,7 +142,7 @@ export function DCompareTable({ columns, names, onRemove }: CompareTableProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `source` changes when a day settles, which is when readRouteDay can answer anew.
     [flights, source],
   );
-  // The flights still to leave that day: the pick's price rank is against the same set the results page prices against.
+  // The flights still to leave that day: the pick stands among the same set the results page lists.
   const nowMs = useNowMs();
   const dayOptions = useMemo(
     () => new Map(flights.map((c) => [c.id, optionsOn(c, source).filter((o) => !hasLeft(o.flight, nowMs))])),
@@ -192,9 +188,6 @@ export function DCompareTable({ columns, names, onRemove }: CompareTableProps) {
   // Each flight's on-time record from the US DOT figures its day came with (docs/REAL_DATA.md), and their credit once.
   const onTimes = new Map(flights.map((c) => [c.id, onTimeFor(c.flight, [readRouteDay(c.item).onTime])]));
   const onTimeShown = [...onTimes.values()].find((r) => r?.network != null);
-  // Fares as shown: the base fare moved by each flight's own lead time (they can be on different dates).
-  const fares = flights.map((c) => fareAt(c.option, c.daysUntil));
-  const cheapestFare = fares.length ? Math.min(...fares) : null;
   const forYou = leaders(flights, (c) => forYouScore(ratings.get(c.id) ?? [], order), "max");
 
   const ratingOf = (c: FlightColumn, category: RatingCategory): Rating | undefined =>
@@ -275,7 +268,7 @@ export function DCompareTable({ columns, names, onRemove }: CompareTableProps) {
           >
             <caption className="sr-only">
               {flights.length} flights compared side by side, rated in plain words{" "}
-              {priorities.chosen ? "for what matters to you" : "in the usual order"}. Prices are illustrative.
+              {priorities.chosen ? "for what matters to you" : "in the usual order"}.
             </caption>
             <colgroup>
               <col style={{ width: "var(--d-compare-label)" }} />
@@ -329,35 +322,6 @@ export function DCompareTable({ columns, names, onRemove }: CompareTableProps) {
                     )}
                   </td>
                 ))}
-              </tr>
-              <tr className="d-compare-row">
-                <th scope="row" className={cn(LABEL, BASE, "pb-3")}>
-                  Fare
-                </th>
-                {columns.map((c) => {
-                  if (!isFlightColumn(c)) {
-                    return (
-                      <td key={c.id} className={cn(CELL, BASE, "pb-3")}>
-                        <NotAvailable />
-                      </td>
-                    );
-                  }
-                  const fare = fareAt(c.option, c.daysUntil);
-                  const delta = priceDeltaText(fare, cheapestFare);
-                  return (
-                    <td key={c.id} className={cn(CELL, BASE, "pb-3")}>
-                      <span className="block text-2xl font-extrabold leading-tight tracking-[-0.01em] text-ink tabular-nums sm:text-[28px]">
-                        {formatFare(fare)}
-                      </span>
-                      <span className="mt-0.5 block text-[11px] leading-snug text-ink-mute sm:text-xs">one way · illustrative</span>
-                      {delta === "Cheapest" ? (
-                        <Marker tone="fact">Cheapest</Marker>
-                      ) : (
-                        <span className="mt-1.5 block text-xs font-semibold leading-snug text-ink-soft tabular-nums">{delta}</span>
-                      )}
-                    </td>
-                  );
-                })}
               </tr>
               <tr className="d-compare-row">
                 <th scope="row" className={cn(LABEL, "pb-4 align-top")}>
@@ -504,14 +468,10 @@ export function DCompareTable({ columns, names, onRemove }: CompareTableProps) {
 
             <tbody className="d-compare-group">
               {groupHead("Best seat", <Armchair />)}
-              {row("Smoothest rows", (c) => {
-                const zone = smoothestZone(c.flight);
-                return <Value main={zone.main} sub={zone.sub} />;
-              })}
-              {row("Open seat there", (c) => {
-                const seat = openSeat(c.flight);
-                return seat ? <Value main={`Seat ${seat.seat}`} sub={seat.detail} /> : <Value main="None open right now" sub="Seats change until check-in" />;
-              })}
+              {/* General guidance only: no row numbers or open seats from the generated seat map. */}
+              {row("Where to sit", () => (
+                <Value main="Over the wing" sub="Seats there feel bumps least" />
+              ))}
             </tbody>
 
             {/* The choice signal, per column. Recorded only — nothing is booked. */}

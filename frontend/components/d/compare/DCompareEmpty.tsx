@@ -7,13 +7,12 @@ import { orderByPriorities, rateFlight } from "@preflight/shared/ratings";
 import { AirlineMark } from "@/components/c/common/AirlineMark";
 import type { CompareEmptyProps } from "@/components/c/compare/ComparePage";
 import { isFlightColumn, unavailableNote, type FlightColumn, type UnavailableColumn } from "@/components/c/compare/facts";
-import { fareFor, routeText, shortDate } from "@/components/c/flight/copy";
+import { routeText, shortDate } from "@/components/c/flight/copy";
 import { useHrefs } from "@/components/c/shell/ToolContext";
 import { D_LINK, D_PILL_OUTLINE, D_PILL_PRIMARY } from "@/components/d/brand/buttons";
 import { CloudMascot } from "@/components/d/brand/CloudMascot";
 import { cloudReact } from "@/components/d/cloud/react";
 import { RatingPill } from "@/components/d/ratings/RatingPill";
-import { formatFare } from "@/lib/c/format";
 import { usePriorities } from "@/lib/d/priorities";
 import { cn } from "@/lib/cn";
 import { readRouteDay } from "@/lib/flights/store";
@@ -111,7 +110,6 @@ function PickedFlight({ column, onRemove }: { column: FlightColumn; onRemove: (i
             </div>
           ) : null}
         </div>
-        <p className="shrink-0 text-lg font-extrabold leading-snug text-ink tabular-nums">{formatFare(fareFor(column.option, column.daysUntil))}</p>
       </div>
       <div className="mt-3 flex items-center gap-2">
         <Link href={hrefs.flight(column.item)} className={cn(D_PILL_OUTLINE, "h-11 min-w-0 flex-1 px-3 text-sm sm:max-w-[11rem]")}>

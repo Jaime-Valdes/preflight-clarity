@@ -43,6 +43,8 @@ interface OtherFlightsProps {
   showScores?: boolean;
   /** Something small to show in a row where the score would be (version D: the flight's top rating pill). */
   badge?: (option: FlightOption) => ReactNode;
+  /** Each flight's illustrative fare. Version D passes false (no per-flight fares). Default true. */
+  showFares?: boolean;
   className?: string;
 }
 
@@ -71,6 +73,7 @@ export function OtherFlights({
   id,
   showScores = true,
   badge,
+  showFares = true,
   className,
 }: OtherFlightsProps) {
   const list = useCompareList();
@@ -113,7 +116,8 @@ export function OtherFlights({
           Other flights this day
         </h2>
         <p className="text-xs text-ink-500">
-          {scored ? "Smoothest first" : "By departure time"} · prices are illustrative
+          {scored ? "Smoothest first" : "By departure time"}
+          {showFares ? " · prices are illustrative" : ""}
         </p>
       </div>
       {showScores && !turbulence && shown.length > 0 ? (
@@ -140,6 +144,7 @@ export function OtherFlights({
                 noteId={noteId}
                 showScore={scored}
                 badge={badge}
+                fare={showFares}
                 onToggle={toggle}
               />
             </li>
@@ -175,10 +180,12 @@ interface OtherFlightRowProps {
   showScore: boolean;
   /** Shown where the score would be, when there is no score to show. */
   badge?: (option: FlightOption) => ReactNode;
+  /** Show the fare at the row's end. */
+  fare: boolean;
   onToggle: (item: CompareItem, label: string) => void;
 }
 
-function OtherFlightRow({ option, day, daysUntil, list, noteId, showScore, badge, onToggle }: OtherFlightRowProps) {
+function OtherFlightRow({ option, day, daysUntil, list, noteId, showScore, badge, fare, onToggle }: OtherFlightRowProps) {
   const hrefs = useHrefs();
   const f = option.flight;
   // The flight's own airports (a search from LGA can list JFK's long-haul flights): one flight, one compare item.
@@ -212,9 +219,11 @@ function OtherFlightRow({ option, day, daysUntil, list, noteId, showScore, badge
             <span className="text-xs text-ink-500 tabular-nums">{formatDuration(f.blockMin)} · Nonstop</span>
           </div>
         </div>
-        <p className="shrink-0 text-right text-base font-bold leading-snug text-ink-900 tabular-nums">
-          {formatFare(fareFor(option, daysUntil))}
-        </p>
+        {fare ? (
+          <p className="shrink-0 text-right text-base font-bold leading-snug text-ink-900 tabular-nums">
+            {formatFare(fareFor(option, daysUntil))}
+          </p>
+        ) : null}
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:mt-0 sm:flex sm:shrink-0">
         <Link href={hrefs.flight(item)} className={cn(LINK_BASE, LINK_TONE.secondary, "h-11 px-4")}>

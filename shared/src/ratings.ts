@@ -589,12 +589,12 @@ function rateCruiseMeasured(f: Flight, h: RouteHistoryFigures, day: RouteHistory
   const factors: RatingFactor[] = [
     {
       title: "Flights along this route",
-      detail: `${shareText(h.calmPct)} of ${counted} flights along this route in ${h.monthWords} had no more than light bumps at cruise, and ${shareText(h.smoothPct, true)} were completely smooth, not a single bump, by the planes’ own turbulence readings`,
+      detail: `${shareText(h.calmPct)} of ${counted} flights along this route in ${h.monthWords} had no more than light bumps at cruise, and ${shareText(h.smoothPct, true)} were completely smooth, by the planes’ own turbulence readings`,
       effect: h.smoothPct >= 90 ? "up" : h.smoothPct >= 82 ? "neutral" : "down",
     },
     {
       title: "Time of day",
-      detail: `${tod} departure — this rating covers flights along this route at any time of day`,
+      detail: `${tod} departure — this rating covers flights along this route at any time of day; the results say how each time compares with the day’s other flights`,
       effect: "neutral",
     },
   ];
@@ -611,11 +611,11 @@ function rateCruiseMeasured(f: Flight, h: RouteHistoryFigures, day: RouteHistory
 
   const numbers: Rating["numbers"] = [
     { label: "No more than light bumps", value: shareText(h.calmPct) },
-    { label: "Completely smooth, not a single bump", value: shareText(h.smoothPct) },
+    { label: "Completely smooth", value: shareText(h.smoothPct) },
     { label: "Flights counted", value: `${counted} along this route · ${h.period}` },
     { label: "Bumps most often", value: h.where ? WHERE_LABELS[h.where] : "Too few bumpy flights to say" },
     { label: "This departure", value: `${formatTime12(f.departTime)} · ${todWord(hour)}` },
-    { label: "Aircraft", value: wide ? "Wide-body" : "Single-aisle" },
+    { label: "Aircraft", value: aircraftClassLabel(aircraftClass(f.aircraft)) },
   ];
   return { ...smoothRating("cruise", smoothValue(h.smoothPct), "history", `Based on flights along this route in ${h.monthWords}`, factors, numbers), source: routeHistorySource(day) };
 }
@@ -655,7 +655,7 @@ function rateCruiseByRoute(f: Flight, geo: RouteGeometry, day: RouteHistoryDay |
     { label: "Flights counted", value: "Too few along this route" },
     ...(national ? [{ label: `US routes in ${month}`, value: `${shareText(national.calmPct)} no more than light bumps · ${shareText(national.smoothPct)} completely smooth` }] : []),
     { label: "This departure", value: `${formatTime12(f.departTime)} · ${todWord(hour)}` },
-    { label: "Aircraft", value: wide ? "Wide-body" : "Single-aisle" },
+    { label: "Aircraft", value: aircraftClassLabel(aircraftClass(f.aircraft)) },
     { label: "Route", value: reasons.length > 0 ? cap(reasons.map((r) => r.name).join(" · ")) : "No particular feature" },
   ];
   const rating = smoothRating("cruise", smoothValue(s), "history", "Based on the route and the season · no measured history for this route", factors, numbers);
@@ -733,7 +733,7 @@ function rateCruiseForecast(f: Flight, day: RouteHistoryDay | null | undefined):
     { label: "Bumps at cruise", value: cruiseMinutes > 0 ? `About ${formatOffset(cruiseMinutes)} · ${cruisePeak}` : "None expected" },
     { label: "Strongest expected", value: t.maxIntensity === "none" ? "No bumps expected" : `${cap(t.maxIntensity)} bumps` },
     ...routeNumber(f, day),
-    { label: "Aircraft", value: wide ? "Wide-body" : "Single-aisle" },
+    { label: "Aircraft", value: aircraftClassLabel(aircraftClass(f.aircraft)) },
   ];
   return smoothRating("cruise", value, "forecast", "Based on this week's forecast", factors, numbers);
 }
@@ -970,7 +970,7 @@ function endFactor(side: "dep" | "arr", airport: Airport, e: EndShare, national:
   const against = !national ? "" : Math.abs(delta) >= 5 ? `, against ${shareText(national.calmPct, true)} across US airports` : ", about the same as across US airports";
   return {
     title,
-    detail: `${shareText(f.calmPct)} of ${withCommas(f.flights)} ${words.plural} ${words.from} ${airport.code} had no more than light bumps ${words.phase}${against}; ${shareText(f.smoothPct, true)} were completely smooth, not a single bump`,
+    detail: `${shareText(f.calmPct)} of ${withCommas(f.flights)} ${words.plural} ${words.from} ${airport.code} had no more than light bumps ${words.phase}${against}; ${shareText(f.smoothPct, true)} were completely smooth`,
     effect: delta >= 5 ? "up" : delta <= -5 ? "down" : "neutral",
   };
 }
@@ -1003,7 +1003,7 @@ function rateApproachMeasured(f: Flight, day: RouteHistoryDay): Rating | null {
   ];
   factors.push({
     title: "Time of day",
-    detail: `${cap(todWord(departHour))} departure — this rating covers these airports at any time of day`,
+    detail: `${cap(todWord(departHour))} departure — this rating covers these airports at any time of day; the results say how each time compares with the day’s other flights`,
     effect: "neutral",
   });
   const wxDep = weatherAt(originFig, dep.window);

@@ -16,8 +16,9 @@ export function DComparePage() {
     <ComparePage
       Table={DCompareTable}
       Empty={DCompareEmpty}
-      note="Each flight is rated in plain words for what matters to you; tap a rating for how it is worked out. Airlines don’t publish who will fly a given flight, so “Who flies it” lists the rules every airline pilot meets. Open seats are as of today and change until check-in. All flights and prices are illustrative — nothing can be booked here."
+      note="Each flight is rated in plain words for what matters to you; tap a rating for how it is worked out. Airlines don’t publish who will fly a given flight, so “Who flies it” lists the rules every airline pilot meets. Nothing can be booked here."
       showScores={false}
+      illustrative="The 2-day forecast is illustrative."
       loading={<DLoading />}
     />
   );

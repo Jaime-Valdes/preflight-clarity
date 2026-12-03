@@ -21,7 +21,7 @@ import { cn } from "@/lib/cn";
 /*
  * Version D's real fares (docs/REAL_DATA.md, "Status: fares"): what travellers paid on the route (the US DOT's ticket
  * survey, the middle half for the visitor's booking window) and the lowest fare Aviasales users found lately for the
- * day, with a link to search it there. Never a live price, and the flights' own prices stay labelled illustrative.
+ * day, with a link to search it there. Never a live price; the flights have no prices of their own on D (docs/ITERATION_3.md, Part C, option b).
  * The results page shows the compact strip; the flight page the card in its fare column.
  */
 
@@ -160,7 +160,7 @@ export function DRouteFares({ fares, daysUntil, origin, destination, placement, 
             <span className="sr-only"> (opens in a new tab)</span>
           </AviasalesLink>
           <p className="mt-2 text-xs leading-snug text-ink-mute">
-            Opens Aviasales, a fare search site. We may earn a commission if you book there. Each flight’s price on this page is illustrative.
+            Opens Aviasales, a fare search site. We may earn a commission if you book there.
           </p>
         </>
       ) : null}

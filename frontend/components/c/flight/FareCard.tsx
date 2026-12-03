@@ -35,6 +35,11 @@ interface FareCardProps {
    * primary action is something else (version D's "I'd pick this flight"). The copy and behaviour are the same.
    */
   compareTone?: "primary" | "outline";
+  /**
+   * The illustrative fare at the top. Version D passes false (no per-flight fares until real ones exist): the card
+   * is then the compare actions under a "Compare" heading. Default true.
+   */
+  showFare?: boolean;
   className?: string;
 }
 
@@ -50,7 +55,7 @@ type FocusTarget = { target: "add" | "remove" };
  * record, fleet age) so they mean something at a glance. Nothing can be
  * booked; the copy says so quietly.
  */
-export function FareCard({ option, item, daysUntil, othersHref, showFacts = true, compareTone = "primary", className }: FareCardProps) {
+export function FareCard({ option, item, daysUntil, othersHref, showFacts = true, compareTone = "primary", showFare = true, className }: FareCardProps) {
   const list = useCompareList();
   const tool = useTool();
   const hrefs = useHrefs();
@@ -110,14 +115,23 @@ export function FareCard({ option, item, daysUntil, othersHref, showFacts = true
         </span>
       </p>
 
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Fare</h2>
-        <span className="text-xs text-ink-500">One-way · economy · 1 traveller</span>
-      </div>
-      <p className="mt-1.5 text-[32px] font-bold leading-none tracking-tight text-ink-900 tabular-nums">
-        {formatFare(fareFor(option, daysUntil))}
-      </p>
-      <p className="mt-2 text-xs leading-snug text-ink-500">Illustrative price. Nothing can be booked here.</p>
+      {showFare ? (
+        <>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <h2 className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Fare</h2>
+            <span className="text-xs text-ink-500">One-way · economy · 1 traveller</span>
+          </div>
+          <p className="mt-1.5 text-[32px] font-bold leading-none tracking-tight text-ink-900 tabular-nums">
+            {formatFare(fareFor(option, daysUntil))}
+          </p>
+          <p className="mt-2 text-xs leading-snug text-ink-500">Illustrative price. Nothing can be booked here.</p>
+        </>
+      ) : (
+        <>
+          <h2 className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Compare</h2>
+          <p className="mt-1.5 text-xs leading-snug text-ink-500">Set this flight beside others from any day. Nothing can be booked here.</p>
+        </>
+      )}
 
       {/* Two facts anyone can look up any time, each next to its benchmark (shared/src/benchmarks.ts). */}
       {showFacts ? (

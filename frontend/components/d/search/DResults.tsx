@@ -42,14 +42,13 @@ import { animateOnce } from "@/components/d/motion/motion";
 import { flyFromTray, flyToTray } from "@/components/d/motion/tray";
 import { track } from "@/lib/analytics";
 import { useCompareList } from "@/lib/c/compare-store";
-import { formatFare, formatMinutes12 } from "@/lib/c/format";
+import { formatMinutes12 } from "@/lib/c/format";
 import { itemId, type CompareItem, type RouteDay } from "@/lib/c/model";
 import { usePriorities, type Priorities } from "@/lib/d/priorities";
 import type { FlightSource } from "@/lib/flights/source";
 import { useRouteDay } from "@/lib/flights/store";
 import {
   applyDView,
-  cheapestFare,
   D_SORT_KEYS,
   D_SORT_LABELS,
   D_SORT_ORDER_TEXT,
@@ -184,8 +183,8 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
   );
   const leftCount = dayOptions.length - options.length;
   const dayWord = date === today ? "today" : "this day";
-  // Fares are today's (fareAt: the booking lead time moves them), so the facets, the sort and the
-  // price cap all take the days until departure.
+  // No per-flight fares on D's page (docs/ITERATION_3.md, Part C, option b): the facets still take the days until
+  // departure, as C's do, but nothing here shows or sorts by a fare.
   const facets = useMemo(() => buildFacets(options, daysUntil), [options, daysUntil]);
   // While the day loads there are no bounds to trim a link's limits against: the view keeps them as written.
   const bounds = loading ? undefined : facets.bounds;
@@ -198,9 +197,6 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
   // How the day's flights compare (docs/ITERATION_3.md): what sets each apart, the route summary, all about the same.
   const dayCompare = useMemo(() => compareDay(options, ratings, routeHistory, date), [options, ratings, routeHistory, date]);
   const shown = useMemo(() => applyDView(options, view, daysUntil, order, dayCompare), [options, view, daysUntil, order, dayCompare]);
-  // "+$42 vs cheapest" is against the day's cheapest flight, whatever the filters — the same number the
-  // flight page and the choice event use, so it never moves as filters come and go.
-  const cheapest = useMemo(() => cheapestFare(options, daysUntil), [options, daysUntil]);
   const smoothest = useMemo(() => smoothestForYou(shown, dayCompare, order), [shown, dayCompare, order]);
   const shownKeys = useMemo(() => shown.map((o) => o.key), [shown]);
   const filterCount = dActiveFilterCount(view);
@@ -283,7 +279,7 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
       <div className="flex flex-col gap-4 sm:gap-5">
         <SearchSummary day={day} today={today} carry={carry} />
         <PrioritiesStrip priorities={priorities} open={tuneOpen} onOpenChange={setTuneOpen} />
-        <DateStrip day={day} stripDay={stripDay} today={today} nowMs={nowMs} hrefFor={hrefFor} showScores={false} />
+        <DateStrip day={day} stripDay={stripDay} today={today} nowMs={nowMs} hrefFor={hrefFor} showScores={false} showFares={false} />
         <DLoading />
       </div>
     );
@@ -307,7 +303,7 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
       ? leftCount > 0
         ? `No more nonstop flights ${dayWord}`
         : "No nonstop flights this day"
-      : `${shown.length === total ? total : `${shown.length} of ${total}`} nonstop ${total === 1 ? "flight" : "flights"} · prices are illustrative`;
+      : `${shown.length === total ? total : `${shown.length} of ${total}`} nonstop ${total === 1 ? "flight" : "flights"}`;
 
   return (
     <div className="flex flex-col gap-4 sm:gap-5">
@@ -315,7 +311,7 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
 
       <PrioritiesStrip priorities={priorities} open={tuneOpen} onOpenChange={setTuneOpen} />
 
-      <DateStrip day={day} stripDay={stripDay} today={today} nowMs={nowMs} hrefFor={hrefFor} showScores={false} />
+      <DateStrip day={day} stripDay={stripDay} today={today} nowMs={nowMs} hrefFor={hrefFor} showScores={false} showFares={false} />
 
       <div className="lg:grid lg:grid-cols-[15.5rem_minmax(0,1fr)] xl:grid-cols-[17rem_minmax(0,1fr)] lg:items-start lg:gap-6">
         <aside
@@ -336,7 +332,7 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
               </button>
             ) : null}
           </div>
-          <Filters idPrefix="side" facets={facets} view={view.filters} onChange={(f) => changeFilters(f)} hideScoreFilter />
+          <Filters idPrefix="side" facets={facets} view={view.filters} onChange={(f) => changeFilters(f)} hideScoreFilter hideFares />
         </aside>
 
         <section aria-labelledby="d-flights-title" className="min-w-0">
@@ -465,12 +461,10 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
                         <DResultCard
                           option={option}
                           item={item}
-                          daysUntil={daysUntil}
                           ratings={orderByPriorities(ratings.get(option.key) ?? NO_RATINGS, order)}
                           comparison={dayCompare.byKey.get(option.key)}
                           differences={shownDifferences(dayCompare.byKey.get(option.key), order)}
                           smoothestWhy={smoothest.has(option.key) ? smoothestWhy(option.key, shownKeys, dayCompare, order, priorities.chosen) : null}
-                          cheapest={cheapest}
                           smoothestForYou={smoothest.has(option.key)}
                           chosen={priorities.chosen}
                           campaign={campaign}
@@ -551,7 +545,7 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
             </>
           }
         >
-          <Filters idPrefix="sheet" facets={facets} view={view.filters} onChange={(f) => changeFilters(f)} hideScoreFilter className="pt-2" />
+          <Filters idPrefix="sheet" facets={facets} view={view.filters} onChange={(f) => changeFilters(f)} hideScoreFilter hideFares className="pt-2" />
         </Sheet>
       ) : null}
     </div>
@@ -782,7 +776,6 @@ function ActiveFilters({
   const chips: Array<{ key: string; label: string; next: ResultsView }> = [
     ...(view.depFrom !== null ? [{ key: "dep-from", label: `From ${formatMinutes12(view.depFrom)}`, next: { ...view, depFrom: null } }] : []),
     ...(view.depTo !== null ? [{ key: "dep-to", label: `Until ${formatMinutes12(view.depTo)}`, next: { ...view, depTo: null } }] : []),
-    ...(view.maxPrice !== null ? [{ key: "max-price", label: `Up to ${formatFare(view.maxPrice)}`, next: { ...view, maxPrice: null } }] : []),
     ...view.airlines.map((code) => ({
       key: `airline-${code}`,
       label: airlineName(code, facets),

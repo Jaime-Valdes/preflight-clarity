@@ -4,15 +4,14 @@ import { Armchair, ChevronDown, ChevronLeft, Layers, Plane, ShieldCheck, UserRou
 import Link from "next/link";
 import { useEffect, useId, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { displayAircraftName } from "@preflight/shared/aircraft";
-import { compareToBenchmark, type Comparison } from "@preflight/shared/benchmarks";
 import { availabilityFor, getForecastStatus } from "@preflight/shared/forecast";
 import { ON_TIME_DEFINITION, onTimeDetail, onTimeMissing, onTimeSource, onTimeTeaser } from "@preflight/shared/onTime";
 import { orderByPriorities, rateFlight } from "@preflight/shared/ratings";
 import { airportHistoryFor, routeHistoryFor } from "@preflight/shared/routeHistory";
-import { fareAt, type FlightOption } from "@preflight/shared/search";
+import type { FlightOption } from "@preflight/shared/search";
 import type { BodyType, Flight, SectionContext } from "@preflight/shared/types";
 import { daysToDeparture, hasLeft } from "@/components/c/common/availability";
-import { crewLine, crewRules, openSeat, smoothestZone, yearsText } from "@/components/c/compare/facts";
+import { crewLine, crewRules, yearsText } from "@/components/c/compare/facts";
 import { BenchmarkLine } from "@/components/c/flight/BenchmarkLine";
 import { flightContext, monthDay, routeText } from "@/components/c/flight/copy";
 import { FareCard } from "@/components/c/flight/FareCard";
@@ -34,27 +33,28 @@ import { RatingRows } from "@/components/d/ratings/RatingRows";
 import { track } from "@/lib/analytics";
 import { useCompareList } from "@/lib/c/compare-store";
 import { DRouteFares } from "@/components/d/fares/DRouteFares";
-import { formatFare } from "@/lib/c/format";
 import { itemId, type CompareItem } from "@/lib/c/model";
 import { onTimeFor } from "@/lib/d/onTime";
 import { usePriorities } from "@/lib/d/priorities";
-import { priceDeltaText, ratingsByKey } from "@/lib/d/view";
+import { ratingsByKey } from "@/lib/d/view";
 import { useRouteDay } from "@/lib/flights/store";
 import { useNowMs } from "@/lib/hooks";
 import { cn } from "@/lib/cn";
-import { ChooseButton, dayStanding, priceStanding, tierProps } from "./ChooseButton";
+import { ChooseButton, dayStanding, tierProps } from "./ChooseButton";
 import { DAirlineSection, DOnTimeContext } from "./DAirlineSection";
 import { DRouteHistoryContext, DTurbulenceSection, dTurbulenceTeaser } from "./DTurbulenceSection";
 import { DFlightHeader } from "./DFlightHeader";
 
 /*
  * Version D's flight page (docs/ITERATION_2.md): reassurance first — who
- * flies the plane, the aircraft in plain words, the best seat, the airline's
- * record against the industry average — then the four ratings in the
- * visitor's order, "I'd pick this flight", the fare with "Add to compare",
- * the sign-up ask, "More detail" (the dashboard sections, collapsed) and the
+ * flies the plane, the aircraft in plain words, where to sit, the airline's
+ * on-time record against the industry average — then the four ratings in the
+ * visitor's order, "I'd pick this flight", "Add to compare" (no per-flight
+ * fare until real ones exist: docs/ITERATION_3.md, Part C, option b; the
+ * route's real fares are in their own card), the sign-up ask, "More detail" (the dashboard sections, collapsed) and the
  * day's other flights. No smoothness score and no timeline above the detail
- * layer. Same props as version C's FlightDetail, so FlightPage can show either.
+ * layer, and nothing generated passed off as real (no seat number "open right
+ * now", no comfort score). Same props as version C's FlightDetail, so FlightPage can show either.
  * Look: docs/ui-d-cinematic.md ("Flight"); the page's own CSS is app/d/d-flight.css.
  */
 
@@ -68,19 +68,12 @@ export const D_FLIGHT_INTEREST = {
 } as const;
 
 /** The one question the pick answers (the same words on phones and in the sticky column). */
-const PICK_QUESTION = "Would you take this flight, at this price, for how it is rated? Tell us with one tap.";
+const PICK_QUESTION = "Would you take this flight, for how it is rated? Tell us with one tap.";
 
 /** What the body type means for a passenger, in one sentence (the ratings model treats a wide-body as never bumpier). */
 const BODY_SENTENCE: Record<BodyType, string> = {
   narrow: "Narrow-body means a single-aisle cabin — the everyday airliner on routes like this one.",
   wide: "Wide-body means two aisles and a bigger, heavier jet, which rides through bumps a little more steadily.",
-};
-
-/** The airline's comfort index in words (shared/src/benchmarks.ts): the verdict leads, the figure follows in small print. */
-const COMFORT_VERDICT: Record<Comparison["verdict"], string> = {
-  better: "Comfort above average",
-  "about average": "Comfort about average",
-  worse: "Comfort a little below average",
 };
 
 /** "regulator oversight (FAA)"; a generic regulator name reads as is — the AirlineSection's wording. */
@@ -110,7 +103,7 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
   const hrefs = useHrefs();
   const priorities = usePriorities();
   const { flight } = option;
-  const { aircraft, airlineStats: stats } = flight;
+  const { aircraft } = flight;
   // The flight's own airports: a search from LGA can list JFK's long-haul flights, and one flight is one compare item.
   const item: CompareItem = { origin: flight.origin.code, destination: flight.destination.code, date: day.date, key: option.key };
   // The real distance from today: the sections show only what exists by then (docs/FEASIBILITY.md).
@@ -162,20 +155,13 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
   );
   const missing = onTimeMissing(onTime);
 
-  // Where this flight stands among the day's flights still to leave (the "vs cheapest" line and analytics):
-  // its fare at this lead time, its rank and the dollars over the cheapest. Flights that left earlier today
-  // are out of it, as on the results page, so a flight the results called cheapest is cheapest here too.
+  // The day's flights still to leave, as on the results page: how this one stands among them (analytics).
   const nowMs = useNowMs();
   const mayHaveLeft = daysUntil <= 1;
   const live = useMemo(
     () => (mayHaveLeft ? options.filter((o) => !hasLeft(o.flight, nowMs)) : options),
     [options, mayHaveLeft, nowMs],
   );
-  const price = fareAt(option, daysUntil);
-  const fares = useMemo(() => live.map((o) => fareAt(o, daysUntil)), [live, daysUntil]);
-  const standing = priceStanding(price, fares);
-  const isCheapest = standing.dollars_over_cheapest === 0;
-  const delta = priceDeltaText(price, fares.length ? Math.min(...fares) : null);
   const tiers = tierProps(ratings);
   // How it stands among the day's flights for this visitor (iteration 3), in the same words its results card used.
   const standingOnDay = useMemo(() => dayStanding(option.key, live, routeHistory, day.date, priorities.order), [option.key, live, routeHistory, day.date, priorities.order]);
@@ -186,17 +172,19 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
       destination: flight.destination.code,
       days_until: daysUntil,
       has_scores: availability.turbulence,
-      price,
-      is_cheapest: isCheapest,
+      // No per-flight fares since Part C option b (docs/ANALYTICS.md): the price properties stay, always null.
+      price: null,
+      is_cheapest: null,
       position,
       cruise_tier: tiers.cruise_tier,
       takeoff_landing_tier: tiers.takeoff_landing_tier,
       aircraft_tier: tiers.aircraft_tier,
       space_tier: tiers.space_tier,
-      price_rank: standing.price_rank,
-      dollars_over_cheapest: standing.dollars_over_cheapest,
+      price_rank: null,
+      dollars_over_cheapest: null,
       listings,
       differences: standingOnDay.differences,
+      difference_basis: standingOnDay.difference_basis,
       caveat: standingOnDay.caveat,
       smooth_rank: standingOnDay.smooth_rank,
       smooth_rank_of: standingOnDay.smooth_rank_of,
@@ -209,18 +197,15 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
     flight.destination.code,
     daysUntil,
     availability.turbulence,
-    price,
-    isCheapest,
     position,
     tiers.cruise_tier,
     tiers.takeoff_landing_tier,
     tiers.aircraft_tier,
     tiers.space_tier,
-    standing.price_rank,
-    standing.dollars_over_cheapest,
     listings,
     // The fields, not the object: `live` is rebuilt as the clock moves on a departure day.
     standingOnDay.differences,
+    standingOnDay.difference_basis,
     standingOnDay.caveat,
     standingOnDay.smooth_rank,
     standingOnDay.smooth_rank_of,
@@ -247,9 +232,6 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
 
   const crew = crewLine(flight.crew, aircraft.model);
   const rules = crewRules(flight.crew);
-  const zone = smoothestZone(flight);
-  const seat = openSeat(flight);
-  const comfort = compareToBenchmark("comfortScore", stats.comfortScore);
   const reassureId = useId();
   const ratedId = useId();
 
@@ -331,25 +313,11 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
             <p className="mt-2 px-1 text-xs leading-snug text-ink-mute">{scheduleAttribution(provider)}</p>
           </div>
 
-          {/* Phones: the fare and the one question within reach of the first screen, not three screens down
-              (at lg the sticky column does this). The ratings follow; the pick can be changed any time. */}
+          {/* Phones: the one question within reach of the first screen, not three screens down (at lg the sticky
+              column does this). The ratings follow; the pick can be changed any time. No fare: see the file comment. */}
           <div className={cn(CARD, "animate-d-rise p-5 [animation-delay:60ms] lg:hidden")}>
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <h2 className="text-[12px] font-bold uppercase tracking-[0.08em] text-ink-mute">Your pick</h2>
-                <p className="mt-1 text-[14px] leading-snug text-ink-soft">{PICK_QUESTION}</p>
-              </div>
-              <p className="shrink-0 text-right">
-                <span className="block text-[26px] font-extrabold leading-none tracking-[-0.01em] text-ink tabular-nums">{formatFare(price)}</span>
-                <span className="mt-1 block text-[11px] leading-snug text-ink-mute">one way · illustrative</span>
-                {isCheapest ? (
-                  // A price fact, not a rating: sky with ink text, never a tier colour.
-                  <span className="mt-1.5 inline-flex rounded-full bg-sky px-2 py-0.5 text-[11px] font-bold leading-4 text-ink">Cheapest</span>
-                ) : (
-                  <span className="mt-1 block text-xs font-bold leading-snug text-ink-soft tabular-nums">{delta}</span>
-                )}
-              </p>
-            </div>
+            <h2 className="text-[12px] font-bold uppercase tracking-[0.08em] text-ink-mute">Your pick</h2>
+            <p className="mt-1 text-[14px] leading-snug text-ink-soft">{PICK_QUESTION}</p>
             {chooseButton("mt-4")}
           </div>
 
@@ -407,19 +375,15 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
                 </Facts>
               </ReassureCard>
 
+              {/* General guidance only: no seat number and no open seat (we have no real seat maps yet). */}
               <ReassureCard
                 icon={<Armchair />}
                 tint="sky"
                 title="Best seat"
-                foot="As of today — seats change until check-in. The seat map is under More detail."
+                foot="Which seats are open is up to the airline: choose when you book or check in."
               >
                 <Facts>
-                  <Fact main={zone.main} sub={zone.sub} />
-                  {seat ? (
-                    <Fact main={`Seat ${seat.seat}`} sub={seat.detail} />
-                  ) : (
-                    <Fact main="None open right now in that zone" sub="Seats change until check-in" />
-                  )}
+                  <Fact main="A seat over the wing" sub="Seats over the wing feel bumps least: it is the plane’s steadiest point, near its centre." />
                 </Facts>
               </ReassureCard>
 
@@ -443,11 +407,6 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
                   ) : (
                     <Fact main={missing.main} sub={missing.sub} />
                   )}
-                  <Fact
-                    main={COMFORT_VERDICT[comfort.verdict]}
-                    sub={`Legroom, seat width, cabin noise and what’s on board · ${stats.comfortScore.toFixed(1)} / 10`}
-                    benchmark={<BenchmarkLine benchmark="comfortScore" value={stats.comfortScore} />}
-                  />
                 </Facts>
               </ReassureCard>
             </div>
@@ -488,10 +447,11 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
                 daysUntil={daysUntil}
                 othersHref={`#${OTHERS_ID}`}
                 showFacts={false}
+                showFare={false}
                 compareTone="outline"
                 className="d-flight-fare d-reveal animate-d-rise [animation-delay:120ms]"
               />
-              {/* What travellers paid on the route and the lowest fare seen lately (real data; the fare above stays illustrative). */}
+              {/* What travellers paid on the route and the lowest fare seen lately (real data). */}
               <DRouteFares
                 fares={searchedDay.fares}
                 daysUntil={daysUntil}
@@ -527,6 +487,7 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
             turbulence={availability.turbulence}
             daysUntil={daysUntil}
             showScores={false}
+            showFares={false}
             badge={badge}
             className="mt-2 min-w-0 lg:col-start-1"
           />

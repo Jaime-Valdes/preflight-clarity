@@ -36,6 +36,8 @@ interface ComparePageProps {
   showScores?: boolean;
   /** What shows until the list and today's date are known. Default: the skeleton (version D passes its own). */
   loading?: ReactNode;
+  /** What is illustrative, after "N flights side by side." Default: version C's (version D shows no prices). */
+  illustrative?: string;
 }
 
 const C_NOTE = (
@@ -66,7 +68,14 @@ function addHrefFor(items: readonly CompareItem[], today: string, hrefs: Hrefs):
  * routes and dates). Without `f` it shows the visitor's compare list, live.
  * Removing a flight updates the URL (router.replace) and the compare list.
  */
-export function ComparePage({ Table = CompareTable, Empty = CompareEmpty, note = C_NOTE, showScores = true, loading }: ComparePageProps = {}) {
+export function ComparePage({
+  Table = CompareTable,
+  Empty = CompareEmpty,
+  note = C_NOTE,
+  showScores = true,
+  loading,
+  illustrative = "Prices and forecasts are illustrative.",
+}: ComparePageProps = {}) {
   const params = useSearchParams();
   const router = useRouter();
   const today = useTodayISO();
@@ -184,7 +193,7 @@ export function ComparePage({ Table = CompareTable, Empty = CompareEmpty, note =
           </h1>
           <p className="mt-1 text-sm leading-snug text-ink-500">
             {comparing
-              ? `${flights.length} flights side by side. Prices and forecasts are illustrative.`
+              ? `${flights.length} flights side by side. ${illustrative}`
               : "Up to three flights side by side, each with its pre-flight picture."}
           </p>
         </div>

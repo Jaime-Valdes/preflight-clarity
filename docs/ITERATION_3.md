@@ -198,3 +198,92 @@ Built on branch `d/iteration-3b`.
 - no regional jet is called bigger than most.
 
 The banned-words scan also covers the home sample and the flight page's turbulence section.
+
+## Follow-up 2, 2026-12-02: two figures, two jobs; no per-flight prices
+
+Built on top of the trust fixes, on the same branch (`d/iteration-3b`). Everything above stays except what this section changes.
+
+### 1. Two figures, two jobs
+
+Leading every comparison with "no more than light bumps" erased the differences between flights: that share is about 94% at almost every time of day. So each figure now has one job.
+
+- **Telling flights apart: "completely smooth" (not a single bump).**
+  - It decides every time-of-day reason, the For you ranking and "Smoothest for you" (`contrastWindow` in `shared/src/routeHistory.ts`, same thresholds: 5 points, 50 flights a side, 95%).
+  - It applies at takeoff, at landing and, again, at cruise: the route table already keeps the strict share per time of day, so the cruise comparison is back (`cruise_time`).
+- **Reassuring: "no more than light bumps".** The route summary and the rating sheets still lead with it. The rating words stay at route level, so a rating never contradicts a card's reasons.
+- **Unchanged from the trust fixes:** the thresholds, `MIN_SAMPLE` (words, not numbers, below 30 flights) and "Not far enough apart to count on from one month of readings" for near misses.
+- **Definitions:** "The numbers" now ends with one definition of each figure. The rating sheets define them once (`SMOOTH_DEFINITION`, `TAKEOFF_LANDING_DEFINITION`); the factor lines and the cruise sheet's number no longer repeat "not a single bump".
+
+### 2. Cards
+
+- **No percentages, and no prices.** Each reason is plain and positive, against the day's other flights:
+  - "Lands at LAX in the evening, when landings there are more often completely smooth"
+  - "Takes off from JFK and lands at LAX at times when more takeoffs and landings there are completely smooth"
+  - "Leaves in the evening, when the cruise on this route is more often completely smooth"
+- **At most 3 reasons, in the visitor's order of priorities** (`shownDifferences`). The score counts exactly those.
+
+### 3. Why? panel
+
+- One muted line under the heading names both figures: "Compared on flights with not a single bump (completely smooth), with the share that had no more than light bumps beside it."
+- Each comparison leads with the strict figure and pairs it with the light-bumps one: "Landings at LAX in the evening: 80% of 509 had not a single bump in December 2025, against 69% at the other times today's flights land. 94% vs 94% had no more than light bumps."
+- The cruise has no light-bumps share per time of day, so its line gives the route's across the day: "…Across the whole day, 96% of 530 had no more than light bumps."
+- A strict share can honestly be 0% (MIA's afternoon landings in April: 0 of 120). It shows only here, from 30 flights up, with its light-bumps share beside it (63%).
+
+### 4. No caveat line on cards
+
+- The muted "…calmer at other times of day" line is gone from cards.
+- A flight at a time clearly less often completely smooth (takeoff, cruise or landing) still ranks lower, gets no timing reason, can't be marked, and shows "No smoothness edge today" when it has no reason at all.
+- Its Why? panel says so: "Not marked: landings at LAX are more often completely smooth at other times of day."
+- **Label rule:** flights with the same visible reasons and the same Why? note get the same score, place and label.
+
+### 5. Prices: Part C, option (b)
+
+Aviasales holds at most one cached fare per route-day (1 of 31 flights on JFK→LAX on Dec 11), so per-flight prices would have stayed illustrative. Until real ones exist (Duffel is the candidate), D shows none:
+
+- **Results:** no fare or "+$X vs cheapest" on cards, no Cheapest sort (an old `?sort=cheapest` opens For you), no highest-fare filter or airline "from $X" (an old `?max_price` is ignored), no fares on the date strip. For you ties go to the earlier flight.
+- **Flight page:** no fare on "Your pick" (the question is now "Would you take this flight, for how it is rated?"), the fare card is just the compare actions, and the other flights have no fares.
+- **Compare page and home sample:** no fare row and no fare.
+- **Kept:** the real route fares — the US DOT typical range and the Aviasales fare seen lately, with the affiliate link.
+- **Shared components** (`FareCard`, `OtherFlights`, `DateStrip`, `Filters`, `ComparePage`) gained opt-in switches (`showFare`, `showFares`, `hideFares`, `illustrative`) that default to C's behaviour, so /c is unchanged.
+- **Analytics:** `price`, `is_cheapest`, `price_rank` and `dollars_over_cheapest` stay on the events, always null.
+
+### 6. Nothing generated passed off as real
+
+- **Seat:** the "Best seat" card no longer names a seat that is "open right now" or rows from the generated seat map. It says: "A seat over the wing. Seats over the wing feel bumps least: it is the plane's steadiest point, near its centre." The compare page's seat rows became one "Where to sit: Over the wing" row.
+- **Comfort score:** the generated "x / 10" comfort score is gone from the flight page.
+
+### 7. The homepage sample
+
+The same logic as the results. On Dec 11 it is now AA 117, Smoothest overall: both ends at calmer times, a wide-body jet, a quieter cabin. It has no fare.
+
+### 8. Analytics
+
+- New kind `cruise_time` in `differences`.
+- New `difference_basis` on `d_flight_view`, `d_flight_chosen` and `d_sample_flight`: what decided each reason (`completely_smooth`, `aircraft_class`, `seat_and_noise`).
+- `caveat` now means the Why? note shows, not a card line.
+- `d_sort` loses `cheapest`; `max_price` on `d_results_view` is always null.
+
+### 9. Across the 420 test route-days, against the trust fixes
+
+| | Trust fixes (light bumps) | Now (completely smooth) |
+|---|---|---|
+| Days with a time-of-day reason | 65% | 98% |
+| Flights with a time-of-day reason | 23% | 41% |
+| Days with "Smoothest for you" (usual order) | 73% | 92% |
+| Flights marked (usual order) | 10% | 13% |
+| Days with "Smoothest for you" (Aircraft size first) | 73% | 91% |
+| Days "all about the same" | 20% | 1% |
+| Flights with a time counted against them | 21% (a card line) | 26% (Why? note only) |
+
+### Tests
+
+`shared/scripts/check-day-compare.ts` now also checks that:
+- no card face (the mark, the reasons or the neutral line) shows a percentage, a price or a line against the flight;
+- every time-of-day reason is decided by the completely smooth share, recomputed from the raw windows (at least 5 points above the day's other times), and a gap in light bumps alone decides nothing;
+- Why? comparisons name both figures, strict first; the summary and sheets lead with light bumps; "The numbers" defines completely smooth once;
+- reasons are at most 3, in the visitor's order;
+- the same visible reasons and the same Why? note get the same score, place and label, and a marked flight has no note;
+- `DResultCard` renders the note only inside the Why? panel and no caveat line;
+- D's results, home sample, flight and compare pages call no per-flight fare and show no open seat or comfort score.
+
+The banned-words scan also covers the flight and compare pages. The flight page's footnote naming IATA's IOSA "safety audit" is exempted by name, as the landing button is.

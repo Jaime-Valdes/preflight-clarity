@@ -10,9 +10,8 @@ import { displayAircraftName } from "@preflight/shared/aircraft";
 import { compareDay, compareForYou, shownDifferences, smoothestForYou, type DayComparison } from "@preflight/shared/dayCompare";
 import { RATING_CATEGORIES, rateFlight } from "@preflight/shared/ratings";
 import type { RouteHistoryDay } from "@preflight/shared/routeHistory";
-import { fareAt, type FlightOption } from "@preflight/shared/search";
+import type { FlightOption } from "@preflight/shared/search";
 import { AirlineMark } from "@/components/c/common/AirlineMark";
-import { daysToDeparture } from "@/components/c/common/availability";
 import type { SearchDraft } from "@/components/c/search/query";
 import { SearchForm } from "@/components/c/search/SearchForm";
 import { campaignParams } from "@/components/c/search/view";
@@ -20,10 +19,9 @@ import { useFlightSource, useHrefs } from "@/components/c/shell/ToolContext";
 import { scheduleAttribution } from "@/components/d/brand/attribution";
 import { CategoryIcon } from "@/components/d/brand/CategoryIcon";
 import { track } from "@/lib/analytics";
-import { formatFare } from "@/lib/c/format";
 import type { RouteDay } from "@/lib/c/model";
 import { dDefaultSearchDate, EXAMPLE_ROUTES, exampleDate } from "@/lib/d/landing";
-import { cheapestFare, priceDeltaText, ratingsByKey } from "@/lib/d/view";
+import { ratingsByKey } from "@/lib/d/view";
 import { useRouteDay } from "@/lib/flights/store";
 import { useTodayISO } from "@/lib/hooks";
 
@@ -119,13 +117,12 @@ function pickSample(
   today: string,
   history: RouteHistoryDay | null,
   date: string,
-  daysUntil: number,
 ): { option: FlightOption; day: DayComparison; marked: boolean } | null {
   if (options.length === 0) return null;
   const day = compareDay(options, ratingsByKey(options, today, history), history, date);
   const order = RATING_CATEGORIES;
   const sorted = [...options].sort(
-    (a, b) => compareForYou(day.byKey.get(a.key), day.byKey.get(b.key), order) || fareAt(a, daysUntil) - fareAt(b, daysUntil) || a.flight.departTime.localeCompare(b.flight.departTime),
+    (a, b) => compareForYou(day.byKey.get(a.key), day.byKey.get(b.key), order) || a.flight.departTime.localeCompare(b.flight.departTime),
   );
   const option = sorted.find((o) => shownDifferences(day.byKey.get(o.key), order).length > 0);
   if (!option) return null;
@@ -133,8 +130,8 @@ function pickSample(
 }
 
 /**
- * One real result from the first example route's day, in the results card's design (docs/ITERATION_3.md): who and
- * how much, the times, the "Smoothest overall" mark when it has it, and its reasons, as the results list shows them.
+ * One real result from the first example route's day, in the results card's design (docs/ITERATION_3.md): who (no
+ * fare, as on the results), the times, the "Smoothest overall" mark when it has it, and its reasons, as the results list shows them.
  * The same day store as the results page, so tapping it opens a page that is already loaded, and the day costs
  * nothing extra. Nothing shows while the day loads or when no flight has a reason.
  */
@@ -154,8 +151,7 @@ function SampleFlight({ today, date, campaign }: { today: string; date: string; 
       return [];
     }
   }, [routeDay, source]);
-  const daysUntil = daysToDeparture(today, date);
-  const sample = useMemo(() => (options ? pickSample(options, today, routeHistory, date, daysUntil) : null), [options, today, routeHistory, date, daysUntil]);
+  const sample = useMemo(() => (options ? pickSample(options, today, routeHistory, date) : null), [options, today, routeHistory, date]);
 
   if (options === null) return <SampleSkeleton />;
   if (!sample) return null;
@@ -165,8 +161,6 @@ function SampleFlight({ today, date, campaign }: { today: string; date: string; 
   const comparison = day.byKey.get(option.key);
   const reasons = shownDifferences(comparison, RATING_CATEGORIES);
   const cruise = rateFlight({ option, today, history: routeHistory }).find((r) => r.category === "cruise");
-  const fare = fareAt(option, daysUntil);
-  const delta = priceDeltaText(fare, cheapestFare(options, daysUntil));
   const origin = getAirport(from);
   const destination = getAirport(to);
 
@@ -179,7 +173,7 @@ function SampleFlight({ today, date, campaign }: { today: string; date: string; 
         href={hrefs.search(routeDay, campaign)}
         onClick={() => {
           track("d_search", { origin: from, destination: to, date, from: "sample" });
-          track("d_sample_flight", { origin: from, destination: to, date, tier: cruise?.tier ?? null, differences: reasons.map((r) => r.kind).join(","), smoothest_for_you: marked });
+          track("d_sample_flight", { origin: from, destination: to, date, tier: cruise?.tier ?? null, differences: reasons.map((r) => r.kind).join(","), difference_basis: reasons.map((r) => r.basis).join(","), smoothest_for_you: marked });
         }}
         className="d-lift mt-2 block rounded-[24px] bg-surface px-4 pb-3 pt-[13px] shadow-soft"
       >
@@ -196,10 +190,6 @@ function SampleFlight({ today, date, campaign }: { today: string; date: string; 
               <span className="tabular-nums">{flight.flightNumber}</span> · {displayAircraftName(flight.aircraft)}
             </p>
           </div>
-          <p className="shrink-0 text-right">
-            <span className="block text-[20px] font-extrabold leading-none text-ink tabular-nums">{formatFare(fare)}</span>
-            <span className="mt-1 block text-[12px] text-ink-mute tabular-nums">{delta}</span>
-          </p>
         </div>
         <p className="mt-2 flex flex-wrap items-baseline gap-x-2 text-ink">
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[15px] font-bold tabular-nums">

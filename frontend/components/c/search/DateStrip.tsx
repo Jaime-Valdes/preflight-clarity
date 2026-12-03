@@ -43,6 +43,8 @@ interface DateStripProps {
    * false: every day shows its number of flights instead, and no score appears anywhere on the strip.
    */
   showScores?: boolean;
+  /** Show each day's lowest fare. Version D passes false (no per-flight fares): the tiles show the number of flights alone. */
+  showFares?: boolean;
 }
 
 /**
@@ -54,7 +56,7 @@ interface DateStripProps {
  * Computed one tile at a time after the day's own results, so the first paint
  * isn't held up.
  */
-export function DateStrip({ day, stripDay, today, nowMs, hrefFor, showScores = true }: DateStripProps) {
+export function DateStrip({ day, stripDay, today, nowMs, hrefFor, showScores = true, showFares = true }: DateStripProps) {
   const scrollerRef = useRef<HTMLUListElement>(null);
   // Each tile reads its day through the tool's source: the generator at once, version D's store once it has loaded.
   const source = useFlightSource();
@@ -95,6 +97,7 @@ export function DateStrip({ day, stripDay, today, nowMs, hrefFor, showScores = t
                 nowMs={daysToDeparture(today, date) <= 1 ? nowMs : null}
                 href={hrefFor(date)}
                 source={source}
+                fares={showFares}
               />
             ))
           : Array.from({ length: DAYS }, (_, i) => (
@@ -106,7 +109,9 @@ export function DateStrip({ day, stripDay, today, nowMs, hrefFor, showScores = t
       <p className="mt-1.5 text-xs text-ink-500">
         {anyScores
           ? `Lowest fare each day · best smoothness score from ${TURBULENCE_FORECAST_DAYS} days before departure`
-          : "Lowest fare and number of nonstop flights each day"}
+          : showFares
+            ? "Lowest fare and number of nonstop flights each day"
+            : "Number of nonstop flights each day"}
       </p>
     </nav>
   );
@@ -156,9 +161,11 @@ interface DayTileProps {
   href: string;
   /** Where the day's flights come from (the tool's source). */
   source: FlightSource;
+  /** Show the day's lowest fare (false: the number of flights alone). */
+  fares: boolean;
 }
 
-function DayTile({ origin, destination, date, current, scores, daysUntil, nowMs, href, source }: DayTileProps) {
+function DayTile({ origin, destination, date, current, scores, daysUntil, nowMs, href, source, fares }: DayTileProps) {
   const overview = useMemo(
     () => safeOverview(origin, destination, date, daysUntil, nowMs, source),
     [origin, destination, date, daysUntil, nowMs, source],
@@ -203,10 +210,14 @@ function DayTile({ origin, destination, date, current, scores, daysUntil, nowMs,
           </>
         ) : has ? (
           <>
-            <span className="mt-1.5 text-[13px] font-semibold leading-none tabular-nums">
-              <span className="sr-only">: from </span>
-              {formatFare(overview.lowestFareUsd)}
-            </span>
+            {fares ? (
+              <span className="mt-1.5 text-[13px] font-semibold leading-none tabular-nums">
+                <span className="sr-only">: from </span>
+                {formatFare(overview.lowestFareUsd)}
+              </span>
+            ) : (
+              <span className="sr-only">: </span>
+            )}
             {scores ? (
               <span
                 className={cn(

@@ -103,7 +103,8 @@ export interface WindowFigure {
   smoothPct: number;
   /**
    * One decimal: no more than light bumps. At airports only (takeoffs and landings); the route table keeps the
-   * cruise's windows as flights and smooth alone, so a cruise window has none.
+   * cruise's windows as flights and smooth alone, so a cruise window has none (its Why? line quotes the route's
+   * share across the day instead).
    */
   calmPct?: number;
 }
@@ -222,9 +223,11 @@ function calmestOf(byWindow: ReadonlyArray<readonly [number, number]>): TimeWind
 }
 
 /**
- * When a time of day really differs (docs/ITERATION_3.md), on the share with no more than light bumps: at least DIFF_MIN_PP points apart, at least
- * DIFF_MIN_FLIGHTS flights on each side, and a two-proportion test at 95% (|z| ≥ DIFF_Z). Below that the
- * times are "about the same": one December of readings, flights on the same stormy day are not independent.
+ * When a time of day really differs (docs/ITERATION_3.md), on the completely smooth share (not a single bump): at
+ * least DIFF_MIN_PP points apart, at least DIFF_MIN_FLIGHTS flights on each side, and a two-proportion test at 95%
+ * (|z| ≥ DIFF_Z). Below that the times are "about the same": one December of readings, flights on the same stormy
+ * day are not independent. The strict figure tells flights apart; the share with no more than light bumps is about
+ * the same at almost every time of day, so it only reassures (it rides along for the Why? panel).
  */
 export const DIFF_MIN_PP = 5;
 export const DIFF_MIN_FLIGHTS = 50;
@@ -233,12 +236,17 @@ export const DIFF_Z = 1.96;
 /** One time of day against others: its share and flights, the others' pooled share and flights, and the verdict. */
 export interface WindowContrast {
   window: TimeWindow;
-  /** One decimal: no more than light bumps. */
+  /** One decimal: completely smooth, not a single bump (the figure that decides the verdict). */
   mine: number;
   flights: number;
-  /** One decimal: the other windows pooled, no more than light bumps. */
+  /** One decimal: the other windows pooled, completely smooth. */
   rest: number;
   restFlights: number;
+  /**
+   * One decimal: no more than light bumps, this window and the others pooled, for the Why? panel's second figure.
+   * Null where the windows have no such share (the cruise's: the route table keeps flights and smooth alone).
+   */
+  calm: { mine: number; rest: number } | null;
   /** 1: clearly smoother, -1: clearly less smooth, 0: about the same (or too few flights to say). */
   verdict: -1 | 0 | 1;
   /** Why it is 0: "close" (under DIFF_MIN_PP apart), "few" (too few flights), "chance" (could be chance); null when it is not 0. */
@@ -251,18 +259,21 @@ export interface WindowContrast {
  */
 export function contrastWindow(windows: readonly WindowFigure[], index: number, others?: Iterable<number>): WindowContrast | null {
   const mine = windows[index];
-  // On the figure the page leads with, no more than light bumps: the airports' windows have it, the cruise's do not.
-  if (!mine || mine.calmPct === undefined) return null;
+  if (!mine) return null;
   const pool = others ? [...new Set(others)] : windows.map((_, i) => i);
   let n = 0;
   let s = 0;
+  let calm = 0;
+  let calmAll = mine.calmPct !== undefined;
   for (const i of pool) {
-    if (i === index || !windows[i] || windows[i].calmPct === undefined) continue;
+    if (i === index || !windows[i]) continue;
     n += windows[i].flights;
-    s += (windows[i].flights * windows[i].calmPct!) / 100;
+    s += (windows[i].flights * windows[i].smoothPct) / 100;
+    if (windows[i].calmPct === undefined) calmAll = false;
+    else calm += (windows[i].flights * windows[i].calmPct!) / 100;
   }
   if (n === 0) return null;
-  const p1 = mine.calmPct / 100;
+  const p1 = mine.smoothPct / 100;
   const p2 = s / n;
   const gap = (p1 - p2) * 100;
   const p = (mine.flights * p1 + s) / (mine.flights + n);
@@ -272,10 +283,11 @@ export function contrastWindow(windows: readonly WindowFigure[], index: number, 
     Math.abs(gap) < DIFF_MIN_PP ? "close" : mine.flights < DIFF_MIN_FLIGHTS || n < DIFF_MIN_FLIGHTS ? "few" : Math.abs(z) < DIFF_Z ? "chance" : null;
   return {
     window: mine.window,
-    mine: mine.calmPct,
+    mine: mine.smoothPct,
     flights: mine.flights,
     rest: Math.round(p2 * 1000) / 10,
     restFlights: n,
+    calm: calmAll ? { mine: mine.calmPct!, rest: Math.round((calm / n) * 1000) / 10 } : null,
     verdict: same ? 0 : gap > 0 ? 1 : -1,
     same,
   };

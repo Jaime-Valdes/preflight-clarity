@@ -15,6 +15,8 @@ interface FiltersProps {
   scoresNote?: string;
   /** Leave out "Minimum smoothness" altogether (version D never filters by score). Default: shown, as version C does. */
   hideScoreFilter?: boolean;
+  /** Leave out every fare: "Highest fare" and each airline's lowest fare (version D shows no per-flight fares). Default: shown. */
+  hideFares?: boolean;
   className?: string;
 }
 
@@ -45,7 +47,7 @@ function marksBetween(from: number, to: number): number[] {
  * other change applies at once. A chosen airline the day doesn't have stays
  * listed, so it can be cleared.
  */
-export function Filters({ idPrefix, facets, view, onChange, scoresNote, hideScoreFilter = false, className }: FiltersProps) {
+export function Filters({ idPrefix, facets, view, onChange, scoresNote, hideScoreFilter = false, hideFares = false, className }: FiltersProps) {
   const { bounds } = facets;
   const airlines = [
     ...facets.airlines,
@@ -103,6 +105,7 @@ export function Filters({ idPrefix, facets, view, onChange, scoresNote, hideScor
         )}
       </Group>
 
+      {hideFares ? null : (
       <Group legend="Highest fare">
         {facets.total > 0 && sliderMax > sliderMin ? (
           <PriceSlider
@@ -119,6 +122,7 @@ export function Filters({ idPrefix, facets, view, onChange, scoresNote, hideScor
           </p>
         )}
       </Group>
+      )}
 
       <Group legend="Airlines">
         {airlines.map((airline) => (
@@ -134,7 +138,7 @@ export function Filters({ idPrefix, facets, view, onChange, scoresNote, hideScor
             }
             label={airline.name}
             sub={airline.count ? plural(airline.count, "flight") : "No flights this day"}
-            aside={airline.count ? `from ${formatFare(airline.lowestFareUsd)}` : undefined}
+            aside={airline.count && !hideFares ? `from ${formatFare(airline.lowestFareUsd)}` : undefined}
           />
         ))}
       </Group>

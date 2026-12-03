@@ -2,10 +2,10 @@
 
 import { Check, Heart } from "lucide-react";
 import { useState } from "react";
-import { compareDay, differenceKinds, smoothestForYou, smoothRank } from "@preflight/shared/dayCompare";
-import { priceRank, type Rating, type RatingCategory } from "@preflight/shared/ratings";
+import { compareDay, differenceBases, differenceKinds, smoothestForYou, smoothRank } from "@preflight/shared/dayCompare";
+import type { Rating, RatingCategory } from "@preflight/shared/ratings";
 import type { RouteHistoryDay } from "@preflight/shared/routeHistory";
-import { fareAt, type FlightOption } from "@preflight/shared/search";
+import type { FlightOption } from "@preflight/shared/search";
 import { D_PILL_PRIMARY, D_PILL_SELECTED } from "@/components/d/brand/buttons";
 import { cloudReact } from "@/components/d/cloud/react";
 import { ringFrom } from "@/components/d/motion/motion";
@@ -18,12 +18,13 @@ import { cn } from "@/lib/cn";
 
 /*
  * "I'd pick this flight" (docs/ITERATION_2.md): the one signal version D is
- * built to collect — would the visitor take this flight, given its ratings
- * and its price against the day's cheapest? A toggle, remembered per route
- * and day (lib/d/choice.ts); nothing is booked, and the copy says so. Logs
- * d_flight_chosen with the flight's tiers, price rank, the dollars over the
- * cheapest flight that day and, when the pick replaces an earlier one for the
- * same route and day, the replaced flight's key (docs/ANALYTICS.md).
+ * built to collect — would the visitor take this flight, given its ratings?
+ * A toggle, remembered per route and day (lib/d/choice.ts); nothing is
+ * booked, and the copy says so. Logs d_flight_chosen with the flight's tiers,
+ * how it stands among the day's flights and, when the pick replaces an
+ * earlier one for the same route and day, the replaced flight's key
+ * (docs/ANALYTICS.md). Its price properties stay in the event, always null,
+ * while D shows no per-flight fares (docs/ITERATION_3.md, Part C, option b).
  *
  * Look (docs/ui-d-cinematic.md, "Small interactions"): the royal primary at
  * rest; picked, the selected look (royal-100, a royal ring and label), never a
@@ -42,9 +43,9 @@ interface ChooseButtonProps {
   /** The flight as a compare item (its own airports, the date, the key). */
   item: CompareItem;
   option: FlightOption;
-  /** The flights still to leave that day, for the price rank and the dollars over the cheapest. */
+  /** The flights still to leave that day, for how this one stands among them (dayStanding). */
   options: readonly FlightOption[];
-  /** Whole days from today to departure (0 = today): the fares at this lead time. */
+  /** Whole days from today to departure (0 = today), for the event. */
   daysUntil: number;
   /** The flight's four ratings, in any order. */
   ratings: readonly Rating[];
@@ -79,7 +80,8 @@ export function tierProps(ratings: readonly Rating[]): {
 /**
  * How the flight stands among the day's flights for this visitor (docs/ITERATION_3.md), as analytics properties
  * (d_flight_view, d_flight_chosen): the differences its results card shows (comma-separated kinds, "" for the
- * neutral line), its rank on the For you score (1 = best, ties share it) among how many, whether it is marked
+ * neutral line) and what decided each (difference_basis, in the same order), whether a time of day counts against it
+ * (caveat: its Why? panel says so; never on the card), its rank on the For you score (1 = best, ties share it) among how many, whether it is marked
  * "Smoothest for you" among them, and whether the day's flights look about the same for smoothness. The ranks are
  * null when the flight is not among `options` (it has left).
  */
@@ -89,25 +91,20 @@ export function dayStanding(
   history: RouteHistoryDay | null | undefined,
   date: string,
   order: readonly RatingCategory[],
-): { differences: string; caveat: boolean; smooth_rank: number | null; smooth_rank_of: number; smoothest_for_you: boolean; day_all_same: boolean } {
+): { differences: string; difference_basis: string; caveat: boolean; smooth_rank: number | null; smooth_rank_of: number; smoothest_for_you: boolean; day_all_same: boolean } {
   // The ratings only feed the route summary's fallback words, which nothing here reads.
   const day = compareDay(options, new Map(), history, date);
   const keys = options.map((o) => o.key);
   const listed = keys.includes(key);
   return {
     differences: differenceKinds(day.byKey.get(key), order),
-    caveat: Boolean(day.byKey.get(key)?.caveat),
+    difference_basis: differenceBases(day.byKey.get(key), order),
+    caveat: Boolean(day.byKey.get(key)?.whyNote),
     smooth_rank: listed ? smoothRank(key, keys, day, order) : null,
     smooth_rank_of: keys.length,
     smoothest_for_you: listed && smoothestForYou(keys, day, order).has(key),
     day_all_same: day.allSame,
   };
-}
-
-/** Where a fare stands among the day's fares: its rank (1 = cheapest, ties share it) and the dollars over the cheapest. */
-export function priceStanding(price: number, fares: readonly number[]): { price_rank: number; dollars_over_cheapest: number } {
-  const cheapest = fares.length ? Math.min(...fares) : price;
-  return { price_rank: priceRank(fares, price), dollars_over_cheapest: Math.max(0, price - cheapest) };
 }
 
 export function ChooseButton({ item, option, options, daysUntil, ratings, history, order, position, from, size = "md", className }: ChooseButtonProps) {
@@ -126,7 +123,6 @@ export function ChooseButton({ item, option, options, daysUntil, ratings, histor
     // The Flight Day Pack's after_pick dialog (docs/FLIGHT_DAY_PACK.md) opens now, the same for every flight:
     // it is told only which page this is (one flight's page, or the compare page), and the button for the focus.
     if (next) notePick(from === "compare" ? "compare" : `flight:${itemId(item)}`, button);
-    const price = fareAt(option, daysUntil);
     track("d_flight_chosen", {
       key: item.key,
       origin: item.origin,
@@ -134,11 +130,10 @@ export function ChooseButton({ item, option, options, daysUntil, ratings, histor
       date: item.date,
       days_until: daysUntil,
       ...tierProps(ratings),
-      price,
-      ...priceStanding(
-        price,
-        options.map((o) => fareAt(o, daysUntil)),
-      ),
+      // No per-flight fares (Part C, option b): kept in the event, always null (docs/ANALYTICS.md).
+      price: null,
+      price_rank: null,
+      dollars_over_cheapest: null,
       position,
       from,
       priorities: orderKey(order),

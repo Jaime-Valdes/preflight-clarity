@@ -363,7 +363,7 @@ for (const [o, d] of routes) {
             check(cruise.basisText === `Based on flights along this route in ${h.monthWords}`, `${mtag}: cruise basisText "${cruise.basisText}"`);
             // No more than light bumps first, completely smooth second (iteration 3 follow-up).
             check(cruise.numbers[0]?.label === "No more than light bumps" && cruise.numbers[0].value === shareText(h.calmPct), `${mtag}: first number "${JSON.stringify(cruise.numbers[0])}" vs ${h.calmPct}`);
-            check(numberOf(cruise, "Completely smooth, not a single bump") === shareText(h.smoothPct), `${mtag}: completely smooth "${numberOf(cruise, "Completely smooth, not a single bump")}" vs ${h.smoothPct}`);
+            check(numberOf(cruise, "Completely smooth") === shareText(h.smoothPct), `${mtag}: completely smooth "${numberOf(cruise, "Completely smooth")}" vs ${h.smoothPct}`);
             check((numberOf(cruise, "Flights counted") ?? "").startsWith(h.flights.toLocaleString("en-US")), `${mtag}: flights counted "${numberOf(cruise, "Flights counted")}" vs ${h.flights}`);
             check(cruise.factors[0]?.title === "Flights along this route" && cruise.factors[0].detail.includes(`${h.flights.toLocaleString("en-US")} flights`), `${mtag}: first factor "${cruise.factors[0]?.detail}"`);
             // The word is the route's completely smooth share at any time of day (iteration 3 follow-up: the time of day
