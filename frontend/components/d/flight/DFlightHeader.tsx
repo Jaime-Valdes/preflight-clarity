@@ -2,12 +2,12 @@ import { CalendarDays, Clock3 } from "lucide-react";
 import type { ReactNode } from "react";
 import { countdownLabel, formatDuration, formatLongDate, formatTime12 } from "@preflight/shared/dates";
 import { displayAircraftName } from "@preflight/shared/aircraft";
-import { availabilityFor } from "@preflight/shared/forecast";
 import type { Flight } from "@preflight/shared/types";
 import { dayOffsetWords } from "@/components/c/flight/copy";
 import { CloudMascot } from "@/components/d/brand/CloudMascot";
 import { PaperPlane } from "@/components/d/brand/FlightPath";
 import { cn } from "@/lib/cn";
+import { dAvailability } from "@/lib/d/feeds";
 
 /*
  * Version D's flight header (docs/ui-d-cinematic.md, "Flight"): a boarding pass. The same facts as
@@ -74,7 +74,8 @@ const PANEL = "d-pass-panel relative rounded-[24px] bg-surface px-5 sm:px-6";
 export function DFlightHeader({ flight, daysUntil, className }: DFlightHeaderProps) {
   const { origin, destination, aircraft } = flight;
   const offset = dayOffsetLabel(flight.arriveDayOffset);
-  const known = availabilityFor(daysUntil);
+  // Only what D has a real feed for (lib/d/feeds.ts): no generated gate or assigned aircraft.
+  const known = dAvailability(daysUntil);
 
   return (
     <section data-cloud-seat aria-label="Flight details" className={cn("d-pass isolate rounded-[24px]", className)}>

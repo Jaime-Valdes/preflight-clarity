@@ -36,7 +36,7 @@ interface ComparePageProps {
   showScores?: boolean;
   /** What shows until the list and today's date are known. Default: the skeleton (version D passes its own). */
   loading?: ReactNode;
-  /** What is illustrative, after "N flights side by side." Default: version C's (version D shows no prices). */
+  /** What is illustrative, after "N flights side by side." Default: version C's; empty for nothing (version D). */
   illustrative?: string;
 }
 
@@ -193,7 +193,7 @@ export function ComparePage({
           </h1>
           <p className="mt-1 text-sm leading-snug text-ink-500">
             {comparing
-              ? `${flights.length} flights side by side. ${illustrative}`
+              ? `${flights.length} flights side by side. ${illustrative}`.trimEnd()
               : "Up to three flights side by side, each with its pre-flight picture."}
           </p>
         </div>

@@ -2,7 +2,6 @@
 
 import { PlaneLanding, PlaneTakeoff, Waves } from "lucide-react";
 import { createContext, useContext } from "react";
-import { availabilityFor } from "@preflight/shared/forecast";
 import {
   SMOOTH_DEFINITION,
   TAKEOFF_LANDING_DEFINITION,
@@ -17,17 +16,15 @@ import {
   type RouteHistoryFigures,
 } from "@preflight/shared/routeHistory";
 import type { Flight, SectionContext, SectionProps } from "@preflight/shared/types";
-import { TurbulenceSection, turbulenceTeaser } from "@/components/dashboard/TurbulenceSection";
-import { ForecastMarker } from "@/components/dashboard/turbulence/ForecastMarker";
-import { turbulenceForecastFrom } from "@/components/dashboard/turbulence/format";
 
 /*
  * Version D's turbulence section under "More detail" (docs/REAL_DATA.md, "Status: route history
- * from MADIS"). Weeks out, version C's section shows the generator's "typical" figures; D shows the
- * route's measured history instead (the same figures as the cruise rating), and the two airports'
- * measured takeoffs and landings (the same figures as the takeoff & landing rating), or says plainly
- * that there are none. Within the forecast window it is version C's section. The flight page provides
- * the figures through the context, so the body stays one module-level component.
+ * from MADIS"). Version C's section shows the generator's "typical" figures weeks out and its forecast
+ * within 2 days; D shows the route's measured history at every horizon (the same figures as the cruise
+ * rating), and the two airports' measured takeoffs and landings (the same figures as the takeoff &
+ * landing rating), or says plainly that there are none. No flight forecast is connected yet
+ * (lib/d/feeds.ts), so nothing here promises one. The flight page provides the figures through the
+ * context, so the body stays one module-level component.
  */
 
 export interface DRouteHistoryShown {
@@ -43,28 +40,27 @@ export interface DRouteHistoryShown {
 export const DRouteHistoryContext = createContext<DRouteHistoryShown>({ day: null, figures: null, origin: null, destination: null });
 
 export function dTurbulenceTeaser(flight: Flight, ctx: SectionContext, shown: DRouteHistoryShown): string {
-  if (availabilityFor(ctx.daysUntil).turbulence) return turbulenceTeaser(flight, ctx);
-  const from = `Forecast from ${turbulenceForecastFrom(flight.input.date)}`;
+  void flight;
+  void ctx;
   const h = shown.figures;
-  return h ? `${from} · ${shareText(h.calmPct)} of ${h.monthWords} flights along this route had no more than light bumps` : from;
+  return h ? `${shareText(h.calmPct)} of ${h.monthWords} flights along this route had no more than light bumps` : "What airliners measured on this route and at these airports";
 }
 
 export function DTurbulenceSection(props: SectionProps) {
   const shown = useContext(DRouteHistoryContext);
-  if (availabilityFor(props.ctx.daysUntil).turbulence) return <TurbulenceSection {...props} />;
   const { day, figures, origin, destination } = shown;
   const ends = Boolean(origin?.departures || destination?.arrivals);
   return (
     <div className="flex flex-col gap-4">
-      <ForecastMarker date={props.flight.input.date}>
+      <p className="text-sm leading-snug text-ink-700">
         {figures && ends
-          ? "Until then, here is what airliners measured along this route and at these airports at this time of year."
+          ? "What airliners measured along this route and at these airports at this time of year."
           : figures
-            ? "Until then, here is what airliners measured on flights along this route at this time of year."
+            ? "What airliners measured on flights along this route at this time of year."
             : ends
-              ? "Until then, here is what airliners measured at these airports at this time of year; there are too few readings along the route itself."
-              : "Until then, there are too few airliner turbulence readings along this route to show a history."}
-      </ForecastMarker>
+              ? "What airliners measured at these airports at this time of year; there are too few readings along the route itself."
+              : "There are too few airliner turbulence readings along this route to show a history."}
+      </p>
       {figures && day ? <MeasuredTile h={figures} day={day} /> : null}
       {ends && day ? <EndsTile flight={props.flight} origin={origin} destination={destination} day={day} /> : null}
     </div>

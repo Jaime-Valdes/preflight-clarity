@@ -384,7 +384,7 @@ function runDay(origin: string, destination: string, date: string, today: string
 
 for (const date of DATES) for (const o of US) for (const d of US) if (o !== d) runDay(o, d, date, addDays(date, -20));
 
-// Within 2 days the comparisons still rest on the measured history (the forecast is illustrative): same lines, same voice.
+// Within 2 days the comparisons still rest on the measured history (no real forecast feed yet): same lines, same voice.
 {
   const date = "2026-12-11";
   const { options } = searchFlights({ origin: "JFK", destination: "LAX", date });
@@ -428,6 +428,11 @@ for (const file of [
   "frontend/components/d/flight/DTurbulenceSection.tsx",
   "frontend/components/d/flight/DFlightDetail.tsx",
   "frontend/components/d/compare/DCompareTable.tsx",
+  "frontend/components/d/flight/DAirlineSection.tsx",
+  "frontend/components/d/flight/DSections.tsx",
+  "frontend/components/d/flight/DWeatherSection.tsx",
+  "frontend/components/d/flight/DFlightHeader.tsx",
+  "frontend/lib/d/fleetAges.ts",
 ]) {
   let text = "";
   try {
@@ -439,8 +444,6 @@ for (const file of [
   for (const literal of literals) {
     // The owner's landing-v3 button (2026-11-27), kept as written: "worries" is on our stricter list, not the brief's.
     if (literal.includes("Tune this to what worries you most")) continue;
-    // The flight page's airline footnote (iteration 2) names IATA's audit, the IOSA "safety audit", by its own name.
-    if (literal.includes("IOSA safety-audit status")) continue;
     const m = BANNED.exec(literal);
     check(!m, `${file}: banned word "${m?.[0]}" in ${literal.slice(0, 80)}`);
   }
@@ -464,6 +467,75 @@ for (const file of [
   ]) {
     const text = readFileSync(join(root, file), "utf8");
     check(!/\bfareAt\(|\bfareFor\(|formatFare\(|vs cheapest|open right now|comfortScore/.test(text), `${file}: no per-flight fare, generated open seat or comfort score`);
+  }
+}
+
+// Nothing generated near departure (docs/REAL_DATA.md, "Status: what D shows near departure"): D's pages take the
+// calendar only through lib/d/feeds.ts (no generated forecast, assigned aircraft or gate), its own section bodies
+// replace version C's generated ones, and no D file reads the generator's invented airline figures, fleet ages,
+// tail numbers, gates, seat maps or weather.
+{
+  const feeds = readFileSync(join(root, "frontend/lib/d/feeds.ts"), "utf8");
+  check(/D_FEEDS = \{ forecast: false, airframe: false, gate: false \}/.test(feeds), "lib/d/feeds.ts: no per-flight feed is marked connected");
+  for (const file of [
+    "frontend/components/d/flight/DFlightDetail.tsx",
+    "frontend/components/d/flight/DFlightHeader.tsx",
+    "frontend/components/d/flight/DTurbulenceSection.tsx",
+    "frontend/components/d/flight/DAirlineSection.tsx",
+    "frontend/components/d/flight/DSections.tsx",
+    "frontend/components/d/flight/DWeatherSection.tsx",
+    "frontend/components/d/search/DResults.tsx",
+    "frontend/components/d/search/DResultCard.tsx",
+    "frontend/components/d/compare/DCompareTable.tsx",
+    "frontend/components/d/compare/DCompareEmpty.tsx",
+    "frontend/components/d/home/DHomeSearch.tsx",
+  ]) {
+    const code = readFileSync(join(root, file), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+    check(!/\bavailabilityFor\(|\bavailabilityAt\(/.test(code), `${file}: takes the calendar only through dAvailability (lib/d/feeds.ts)`);
+    check(!/\bfeeds:\s*\{/.test(code), `${file}: passes no feeds to rateFlight`);
+    const m = /safetyScore|crewRating|seatPitchIn|fleetAvgAgeYears|fleetAgeRange|ageYears|tailNumber|deliveredYear|\.gate\b|seatMap|flight\.weather|\.amenities|availability\.airframe \?/.exec(code);
+    // DFlightDetail and DCompareTable keep their airframe branches for when a status feed is connected; dAvailability keeps them shut.
+    const allowed = (file.endsWith("DFlightDetail.tsx") && m && /ageYears|tailNumber|deliveredYear|availability\.airframe \?/.test(m[0])) || (file.endsWith("DFlightHeader.tsx") && m?.[0] === ".gate");
+    check(!m || allowed, `${file}: reads the generator's "${m?.[0]}"`);
+  }
+  const detail = readFileSync(join(root, "frontend/components/d/flight/DFlightDetail.tsx"), "utf8");
+  for (const section of ["airline:", "turbulence:", "aircraft:", "seat:", "sounds:", "weather:"]) {
+    check(new RegExp(`\\b${section} \\{[^}]*Body: D\\w+Section`).test(detail), `DFlightDetail: the ${section.slice(0, -1)} section has D's own body`);
+  }
+}
+
+// Fleet ages from the airlines' own 10-Ks (frontend/lib/d/fleetAges.ts): every catalogue type an airline has a row for
+// finds it, figures are plausible, and spot values are as filed.
+{
+  const { FLEET_AGES, fleetAgeFor } = await import("../../frontend/lib/d/fleetAges");
+  for (const [code, table] of Object.entries(FLEET_AGES)) {
+    check(/10-K for 2025$/.test(table.source) && table.url.startsWith("https://www.sec.gov/Archives/edgar/data/"), `${code}: fleet-age source "${table.source}"`);
+    for (const r of table.rows) check(r.count > 0 && r.avgYears > 0 && r.avgYears < 35, `${code} ${r.type}: ${r.count} aircraft at ${r.avgYears} years`);
+  }
+  const age = (airline: string, fullName: string, listedAs?: string) => fleetAgeFor(airline, { fullName, listedAs });
+  const expect: Array<[string, string, string | undefined, string | null, number | null]> = [
+    ["DL", "Airbus A330-900neo", undefined, "A330-900neo", 3.0],
+    ["DL", "Boeing 737-900ER", undefined, "737-900ER", 10.0],
+    ["DL", "Airbus A220-300", "Airbus A220-100", "A220-100", 6.0],
+    ["DL", "Boeing 737-800", "Boeing 717-200", "717", 24.3],
+    ["DL", "Airbus A321neo", undefined, "A321neo", 2.0],
+    ["DL", "Airbus A321-200", undefined, "A321", 7.0],
+    ["DL", "Airbus A320neo", undefined, null, null],
+    ["UA", "Boeing 737 MAX 9", undefined, "737 MAX 9", 2.9],
+    ["UA", "Boeing 787-10 Dreamliner", undefined, "787-10", 5.2],
+    ["UA", "Boeing 787-8 Dreamliner", undefined, "787-8", 12.5],
+    ["AS", "Boeing 737-900ER", undefined, "737-900ER", 9.9],
+    ["HA", "Airbus A330-200", undefined, "A330-200", 12.5],
+    ["B6", "Airbus A220-300", undefined, "A220", 2],
+    ["B6", "Airbus A321neo", undefined, "A321neo", 4],
+    ["WN", "Boeing 737 MAX 8", undefined, "737 MAX 8", 3],
+    ["WN", "Boeing 737-700", undefined, "737-700", 20],
+    ["AA", "Boeing 787-8 Dreamliner", undefined, null, null],
+    ["OO", "Embraer E175", undefined, null, null],
+  ];
+  for (const [airline, fullName, listedAs, type, years] of expect) {
+    const a = age(airline, fullName, listedAs);
+    check((a?.type ?? null) === type && (a?.avgYears ?? null) === years, `fleet age ${airline} ${listedAs ?? fullName}: ${a?.type} ${a?.avgYears}, expected ${type} ${years}`);
   }
 }
 

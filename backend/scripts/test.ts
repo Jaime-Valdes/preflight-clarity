@@ -97,6 +97,9 @@ import { ON_TIME_TABLE, onTimeForSchedule } from "../src/lib/onTime/index";
 import { ROUTE_HISTORY_TABLE, routeHistoryForSchedule } from "../src/lib/routeHistory/index";
 import { AviasalesFares, aviasalesSearchLink, lowestByDay } from "../src/lib/fares/aviasales";
 import { FARE_TABLE, faresForSchedule } from "../src/lib/fares/index";
+import { clearWeatherCache, isoDurationMs, parseNws, parseOpenMeteo, weatherForAirports } from "../src/lib/weather/index";
+import { MAX_AIRPORTS, validateWeatherQuery } from "../src/routes/weather";
+import { compassFrom, compassWords, weatherAt, weatherSourceLine, windText, wmoCondition, type WeatherDayResponse } from "@preflight/shared/weather";
 import { FareCounter, cellOf } from "./fares/db1c";
 import {
   FARE_ROW_LENGTH,
@@ -3532,6 +3535,171 @@ group("fares", () => {
       assert.ok(fares.windows.every((b) => b && b.scope === "month"), `JFK-LAX month ${month}`);
       assert.ok(fares.windows[0]!.median > fares.windows[2]!.median, "booking late costs more on JFK-LAX");
     }
+  });
+});
+
+// ── Airport weather (NWS, Open-Meteo) ───────────────────────────────────────
+
+group("weather", () => {
+  const NWS_HOURLY = {
+    properties: {
+      updateTime: "2026-12-03T01:08:21+00:00",
+      periods: [
+        { startTime: "2026-12-04T23:00:00-05:00", temperature: 40, temperatureUnit: "F", windSpeed: "5 mph", windDirection: "W", shortForecast: "Mostly Cloudy", probabilityOfPrecipitation: { value: 10 } },
+        { startTime: "2026-12-05T00:00:00-05:00", temperature: 5, temperatureUnit: "C", windSpeed: "10 to 15 mph", windDirection: "NW", shortForecast: "Chance Rain Showers", probabilityOfPrecipitation: { value: 40 } },
+        { startTime: "2026-12-05T01:00:00-05:00", temperature: 39, temperatureUnit: "F", windSpeed: "0 mph", windDirection: "", shortForecast: "Clear", probabilityOfPrecipitation: { value: null } },
+        { startTime: "not a time", temperature: 39 },
+        { startTime: "2026-12-07T01:00:00-05:00", temperature: 30, temperatureUnit: "F", windSpeed: "3 mph", windDirection: "S", shortForecast: "Sunny" },
+      ],
+    },
+  };
+  // 05:00Z/PT2H covers 00:00-01:59 local (UTC-5); 37.04 km/h = 23 mph.
+  const NWS_GRID = { properties: { windGust: { uom: "wmoUnit:km_h-1", values: [{ validTime: "2026-12-05T05:00:00+00:00/PT2H", value: 37.04 }, { validTime: "bad", value: 99 }] } } };
+  const OPEN_METEO = {
+    hourly: {
+      time: ["2026-12-05T13:00", "2026-12-05T14:00", "2026-12-06T09:00", "bad"],
+      temperature_2m: [50.4, 49.6, null, 40],
+      weather_code: [61, 95, 3, 0],
+      wind_speed_10m: [12.2, 18, 4, 1],
+      wind_direction_10m: [315, 180, 90, 0],
+      wind_gusts_10m: [25.1, 0, 6, 2],
+      precipitation_probability: [70, 90, null, 0],
+    },
+  };
+
+  test("parseNws: local hours, °C converted, the top of a wind range, gusts from the raw grid, bad periods skipped", () => {
+    const w = parseNws("JFK", NWS_HOURLY, NWS_GRID);
+    assert.equal(w.source, "nws");
+    assert.equal(w.issuedAt, "2026-12-03T01:08:21+00:00");
+    assert.deepEqual(w.hours.map((h) => h.time), ["2026-12-04T23:00", "2026-12-05T00:00", "2026-12-05T01:00", "2026-12-07T01:00"]);
+    const [late, midnight, one] = w.hours;
+    assert.deepEqual(late, { time: "2026-12-04T23:00", condition: "Mostly cloudy", tempF: 40, windMph: 5, windFrom: "W", gustMph: null, precipPct: 10 });
+    assert.equal(midnight!.tempF, 41);
+    assert.equal(midnight!.windMph, 15);
+    assert.equal(midnight!.gustMph, 23);
+    assert.equal(midnight!.condition, "Chance rain showers");
+    assert.equal(one!.gustMph, 23);
+    assert.equal(one!.windFrom, null);
+    assert.equal(one!.precipPct, null);
+    assert.throws(() => parseNws("JFK", { properties: { periods: [] } }, null));
+    // Without the raw grid the forecast stands, with no gusts.
+    assert.ok(parseNws("JFK", NWS_HOURLY, null).hours.every((h) => h.gustMph === null));
+  });
+
+  test("isoDurationMs: NWS durations", () => {
+    assert.equal(isoDurationMs("PT1H"), 3_600_000);
+    assert.equal(isoDurationMs("P1DT6H"), 30 * 3_600_000);
+    assert.equal(isoDurationMs("P2D"), 48 * 3_600_000);
+    assert.equal(isoDurationMs("nonsense"), 0);
+  });
+
+  test("parseOpenMeteo: WMO codes in words, compass points, missing values skipped or null", () => {
+    const w = parseOpenMeteo("LHR", OPEN_METEO, "2026-12-03T06:00:00.000Z");
+    assert.equal(w.source, "open-meteo");
+    assert.equal(w.issuedAt, "2026-12-03T06:00:00.000Z");
+    assert.deepEqual(w.hours, [
+      { time: "2026-12-05T13:00", condition: "Light rain", tempF: 50, windMph: 12, windFrom: "NW", gustMph: 25, precipPct: 70 },
+      { time: "2026-12-05T14:00", condition: "Thunderstorms", tempF: 50, windMph: 18, windFrom: "S", gustMph: null, precipPct: 90 },
+    ]);
+    assert.throws(() => parseOpenMeteo("LHR", {}, ""));
+  });
+
+  test("weatherForAirports: NWS for US airports, Open-Meteo abroad, cut to the day and the next, kept per process", async () => {
+    clearWeatherCache();
+    const calls: string[] = [];
+    const fake = async (url: string) => {
+      calls.push(url);
+      const body = url.includes("/points/") ? { properties: { gridId: "OKX", gridX: 42, gridY: 40 } } : url.endsWith("/forecast/hourly") ? NWS_HOURLY : url.includes("/gridpoints/") ? NWS_GRID : OPEN_METEO;
+      return new Response(JSON.stringify(body), { status: 200 });
+    };
+    const now = Date.parse("2026-12-03T06:00:00Z");
+    const r = await weatherForAirports(["JFK", "LHR", "ZZZ"], "2026-12-05", now, fake);
+    assert.deepEqual(r.JFK!.hours.map((h) => h.time), ["2026-12-05T00:00", "2026-12-05T01:00"]);
+    assert.equal(r.LHR!.source, "open-meteo");
+    assert.equal(r.LHR!.hours.length, 2);
+    assert.equal(r.ZZZ, null);
+    assert.equal(calls.filter((u) => u.startsWith("https://api.weather.gov/points/")).length, 1);
+    assert.equal(calls.filter((u) => u.startsWith("https://api.open-meteo.com/")).length, 1);
+    assert.ok(calls.every((u) => !u.includes("key=")), "no key in any call");
+    const before = calls.length;
+    await weatherForAirports(["JFK", "LHR"], "2026-12-06", now + 60_000, fake);
+    assert.equal(calls.length, before, "a second request within 30 minutes is answered from memory");
+    // A failure is null, kept only briefly.
+    clearWeatherCache();
+    const quiet = console.warn;
+    console.warn = () => {};
+    try {
+      const down = async () => new Response("no", { status: 503 });
+      assert.equal((await weatherForAirports(["DEN"], "2026-12-05", now, down)).DEN, null);
+      let asked = 0;
+      const up = async (url: string) => {
+        asked++;
+        return fake(url);
+      };
+      assert.equal((await weatherForAirports(["DEN"], "2026-12-05", now + 60_000, up)).DEN, null, "kept for a minute");
+      assert.equal(asked, 0);
+      assert.ok((await weatherForAirports(["DEN"], "2026-12-05", now + 6 * 60_000, up)).DEN);
+    } finally {
+      console.warn = quiet;
+      clearWeatherCache();
+    }
+  });
+
+  test("validateWeatherQuery: 1–4 catalogue airports, a date from yesterday to 8 days ahead", () => {
+    const now = new Date("2026-12-03T12:00:00Z");
+    assert.deepEqual(validateWeatherQuery({ airports: "jfk, LAX,JFK", date: "2026-12-05" }, now), { ok: true, query: { airports: ["JFK", "LAX"], date: "2026-12-05" } });
+    for (const [airports, date] of [["", "2026-12-05"], ["JFK,LAX,DEN,ORD,ATL", "2026-12-05"], ["ZZZ", "2026-12-05"], ["JFK", "2026-12-12"], ["JFK", "2026-12-01"], ["JFK", "12/05/2026"]] as const) {
+      assert.equal(validateWeatherQuery({ airports, date }, now).ok, false, `${airports} ${date}`);
+    }
+    assert.equal(validateWeatherQuery({ airports: "JFK", date: "2026-12-11" }, now).ok, true);
+    assert.equal(MAX_AIRPORTS, 4);
+  });
+
+  test("GET /weather/day: 400 on a bad query; 200 with each airport (null where the source failed) and a short public cache", async () => {
+    const bad = await app.request("/weather/day?airports=ZZZ&date=2026-12-05");
+    assert.equal(bad.status, 400);
+    assert.equal(bad.headers.get("Cache-Control"), "no-store");
+    clearWeatherCache();
+    const realFetch = globalThis.fetch;
+    const quiet = console.warn;
+    console.warn = () => {};
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("open-meteo")) return new Response("down", { status: 500 });
+      const body = url.includes("/points/") ? { properties: { gridId: "OKX", gridX: 42, gridY: 40 } } : url.endsWith("/forecast/hourly") ? NWS_HOURLY : NWS_GRID;
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const date = addDays(new Date().toISOString().slice(0, 10), 2);
+      const res = await app.request(`/weather/day?airports=JFK,LHR&date=${date}`);
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as WeatherDayResponse;
+      assert.equal(body.ok, true);
+      assert.equal(body.airports!.JFK!.source, "nws");
+      assert.equal(body.airports!.LHR, null);
+      assert.equal(res.headers.get("Cache-Control"), "public, max-age=60");
+    } finally {
+      globalThis.fetch = realFetch;
+      console.warn = quiet;
+      clearWeatherCache();
+    }
+  });
+
+  test("shared weather helpers: the hour a moment falls in, wind in words, compass points", () => {
+    const w = parseOpenMeteo("LHR", OPEN_METEO, "");
+    assert.equal(weatherAt(w, "2026-12-05", "13:45")?.condition, "Light rain");
+    assert.equal(weatherAt(w, "2026-12-05", "15:10"), null);
+    assert.equal(weatherAt(null, "2026-12-05", "13:00"), null);
+    assert.equal(windText({ windMph: 3, windFrom: "N", gustMph: null }), "Light wind");
+    assert.equal(windText({ windMph: 12, windFrom: "NW", gustMph: 25 }), "Wind NW 12 mph, gusts to 25");
+    assert.equal(windText({ windMph: 12, windFrom: null, gustMph: 14 }), "Wind 12 mph");
+    assert.equal(compassFrom(359), "N");
+    assert.equal(compassFrom(225), "SW");
+    assert.equal(compassFrom(null), null);
+    assert.equal(compassWords("NW"), "North-west");
+    assert.equal(compassWords("WSW"), "West-south-west");
+    assert.equal(wmoCondition(2), "Partly cloudy");
+    assert.match(weatherSourceLine("nws", "2026-12-03T06:01:48+00:00"), /^Forecast: US National Weather Service · updated Dec 3, 6:01 AM UTC$/);
   });
 });
 

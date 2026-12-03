@@ -23,11 +23,11 @@ import "./d-offer-sunset.css";
 import "./d-night.css";
 
 const DESCRIPTION =
-  "Tell us what matters to you on a flight and see every nonstop flight rated in plain words for it: smooth cruise, smooth takeoff and landing, aircraft size, space and quiet. A prototype: the turbulence history comes from real flight readings, the 2-day forecast is illustrative, and nothing can be booked.";
+  "Tell us what matters to you on a flight and see every nonstop flight rated in plain words for it: smooth cruise, smooth takeoff and landing, aircraft size, space and quiet. A prototype: the turbulence history comes from real flight readings, the airport forecasts from the National Weather Service, and nothing can be booked.";
 
-/** Version D's footer line (iteration 3): the turbulence history is real; the 2-day forecast is not yet; D shows no per-flight prices. */
+/** Version D's footer line: every figure D shows is real (docs/REAL_DATA.md); D shows no per-flight prices and no generated forecast. */
 const D_FOOTER_NOTE =
-  "Prototype · turbulence history from real flight readings (NOAA) · schedules from AeroDataBox where shown · typical fares from the US DOT · the 2-day forecast is illustrative · nothing can be booked";
+  "Prototype · turbulence history from real flight readings (NOAA) · airport forecasts from the National Weather Service · schedules from AeroDataBox where shown · typical fares from the US DOT · nothing can be booked";
 
 export const metadata: Metadata = {
   title: { default: "Find a smooth flight", template: "%s · Cloud9" },

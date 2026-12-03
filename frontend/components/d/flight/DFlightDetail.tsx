@@ -4,7 +4,7 @@ import { Armchair, ChevronDown, ChevronLeft, Layers, Plane, ShieldCheck, UserRou
 import Link from "next/link";
 import { useEffect, useId, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { displayAircraftName } from "@preflight/shared/aircraft";
-import { availabilityFor, getForecastStatus } from "@preflight/shared/forecast";
+import { getForecastStatus } from "@preflight/shared/forecast";
 import { ON_TIME_DEFINITION, onTimeDetail, onTimeMissing, onTimeSource, onTimeTeaser } from "@preflight/shared/onTime";
 import { orderByPriorities, rateFlight } from "@preflight/shared/ratings";
 import { airportHistoryFor, routeHistoryFor } from "@preflight/shared/routeHistory";
@@ -42,8 +42,13 @@ import { useNowMs } from "@/lib/hooks";
 import { cn } from "@/lib/cn";
 import { ChooseButton, dayStanding, tierProps } from "./ChooseButton";
 import { DAirlineSection, DOnTimeContext } from "./DAirlineSection";
+import { DAircraftSection, DSeatSection, DSoundsSection, dAircraftTeaser, dSeatTeaser, dSoundsTeaser } from "./DSections";
 import { DRouteHistoryContext, DTurbulenceSection, dTurbulenceTeaser } from "./DTurbulenceSection";
+import { DWeatherContext, DWeatherSection, dWeatherTeaser, weatherInRange } from "./DWeatherSection";
 import { DFlightHeader } from "./DFlightHeader";
+import { dAvailability } from "@/lib/d/feeds";
+import { fleetAgeFor } from "@/lib/d/fleetAges";
+import { useAirportWeather } from "@/lib/d/weather";
 
 /*
  * Version D's flight page (docs/ITERATION_2.md): reassurance first — who
@@ -76,13 +81,6 @@ const BODY_SENTENCE: Record<BodyType, string> = {
   wide: "Wide-body means two aisles and a bigger, heavier jet, which rides through bumps a little more steadily.",
 };
 
-/** "regulator oversight (FAA)"; a generic regulator name reads as is — the AirlineSection's wording. */
-function oversightLabel(regulator: string): string {
-  const name = regulator.trim();
-  if (!name || /^the /i.test(name)) return `oversight by ${name || "the national aviation authority"}`;
-  return `regulator oversight (${name})`;
-}
-
 /**
  * The soft tint behind a reassurance card's outlined icon. Cream or sky, never leaf, sun or amber:
  * those three only ever mean a rating (docs/ui-d-cinematic.md, house rule 2).
@@ -108,7 +106,8 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
   const item: CompareItem = { origin: flight.origin.code, destination: flight.destination.code, date: day.date, key: option.key };
   // The real distance from today: the sections show only what exists by then (docs/FEASIBILITY.md).
   const daysUntil = daysToDeparture(today, flight.input.date);
-  const availability = availabilityFor(daysUntil);
+  // Only what D has a real feed for (lib/d/feeds.ts): no generated forecast, assigned aircraft or gate.
+  const availability = dAvailability(daysUntil);
   const history = flight.turbulence.history;
   const ctx = useMemo<SectionContext>(
     () => ({ daysUntil, forecast: getForecastStatus(daysUntil, history), variant: "A", preview: false }),
@@ -129,13 +128,17 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
   const ratings = useMemo(() => allRatings.get(option.key) ?? rateFlight({ option, today, history: routeHistory }), [allRatings, option, today, routeHistory]);
   const ordered = useMemo(() => orderByPriorities(ratings, priorities.order), [ratings, priorities.order]);
   const aircraftRating = ratings.find((r) => r.category === "aircraft");
+  const fleetAge = useMemo(() => fleetAgeFor(flight.airline.code, aircraft), [flight.airline.code, aircraft]);
   const label = flightContext(flight, day);
   const onTime = useMemo(() => onTimeFor(flight, [flightDay.onTime, searchedDay.onTime]), [flight, flightDay.onTime, searchedDay.onTime]);
   // Under "More detail", the airline section is named plainly and its collapsed line gives the on-time figure only: no
   // score for a named airline at the surface of the detail layer (the score stays inside). The figure is the US DOT's
   // (DAirlineSection reads it from DOnTimeContext), or a plain line where there is none.
-  // Weeks out, the turbulence section shows the route's measured history instead of the generator's "typical" figures
-  // (DTurbulenceSection reads it from DRouteHistoryContext); within the forecast window it is version C's section.
+  // The turbulence section shows the route's measured history at every horizon (DTurbulenceSection reads it from
+  // DRouteHistoryContext); the aircraft, seat and sounds sections are D's own (DSections: nothing generated).
+  // The real airport forecasts (NOAA's National Weather Service, Open-Meteo abroad), asked for within a week of departure.
+  const weatherAirports = useMemo(() => [flight.origin.code, flight.destination.code], [flight.origin.code, flight.destination.code]);
+  const weather = useAirportWeather(weatherAirports, flight.input.date, weatherInRange(daysUntil));
   const routeFigures = useMemo(() => routeHistoryFor(routeHistory, flight.origin.code, flight.destination.code), [routeHistory, flight]);
   const historyShown = useMemo(
     () => ({
@@ -149,9 +152,13 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
   const overrides = useMemo<Partial<Record<CSectionId, SectionOverride>>>(
     () => ({
       airline: { title: "Airline", teaser: () => onTimeTeaser(onTime), Body: DAirlineSection },
-      turbulence: { teaser: (f, c) => dTurbulenceTeaser(f, c, historyShown), Body: DTurbulenceSection },
+      turbulence: { title: "Turbulence", teaser: (f, c) => dTurbulenceTeaser(f, c, historyShown), Body: DTurbulenceSection },
+      aircraft: { teaser: (f) => dAircraftTeaser(f), Body: DAircraftSection },
+      seat: { title: "Where to sit", teaser: () => dSeatTeaser(), Body: DSeatSection },
+      sounds: { teaser: dSoundsTeaser, Body: DSoundsSection },
+      weather: { teaser: (f, c) => dWeatherTeaser(f, weather, c.daysUntil), Body: DWeatherSection },
     }),
-    [onTime, historyShown],
+    [onTime, historyShown, weather],
   );
   const missing = onTimeMissing(onTime);
 
@@ -362,14 +369,17 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
                       benchmark={<BenchmarkLine benchmark="fleetAgeYears" value={aircraft.ageYears} />}
                     />
                   ) : (
+                    // The airline's own published fleet age for the type (its 10-K, lib/d/fleetAges.ts), else no age.
                     <Fact
                       main={displayAircraftName(aircraft)}
                       sub={
                         aircraft.listedAs
                           ? `Scheduled aircraft · the facts here are for a similar type, the ${aircraft.fullName}`
-                          : `Scheduled aircraft · ${possessive(flight.airline.name)} ${aircraft.model}s average ${yearsText(aircraft.fleetAvgAgeYears)} old`
+                          : fleetAge
+                            ? `Scheduled aircraft · ${possessive(flight.airline.name)} ${fleetAge.type}s average ${yearsText(fleetAge.avgYears)} old (${fleetAge.source})`
+                            : "Scheduled aircraft · can change before departure"
                       }
-                      benchmark={<BenchmarkLine benchmark="fleetAgeYears" value={aircraft.fleetAvgAgeYears} />}
+                      benchmark={fleetAge && !aircraft.listedAs ? <BenchmarkLine benchmark="fleetAgeYears" value={fleetAge.avgYears} /> : undefined}
                     />
                   )}
                 </Facts>
@@ -391,8 +401,8 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
                 icon={<ShieldCheck />}
                 tint="cream"
                 title="Airline record"
-                // The airline's safety basis, worded as the airline section does — a footnote, never a rating or a figure here.
-                foot={`${onTime?.network != null ? `${ON_TIME_DEFINITION} ` : ""}The airline section under More detail ${onTime?.network != null ? "also " : ""}covers the airline’s IOSA safety-audit status, ${oversightLabel(flight.crew.regulator)}, accident record and fleet age.`}
+                // Where the airline's oversight is described — a footnote, never a rating or a figure here.
+                foot={`${onTime?.network != null ? `${ON_TIME_DEFINITION} ` : ""}The airline section under More detail ${onTime?.network != null ? "also " : ""}says who oversees the airline.`}
               >
                 <Facts>
                   {/* The US DOT's figures (docs/REAL_DATA.md): the network figure, the route's where it has one, the
@@ -475,7 +485,9 @@ export function DFlightDetail({ day, option, options, today, position }: FlightD
 
           <DRouteHistoryContext.Provider value={historyShown}>
             <DOnTimeContext.Provider value={onTime}>
-              <MoreDetail flight={flight} ctx={ctx} overrides={overrides} className="min-w-0 lg:col-start-1" />
+              <DWeatherContext.Provider value={weather}>
+                <MoreDetail flight={flight} ctx={ctx} overrides={overrides} className="min-w-0 lg:col-start-1" />
+              </DWeatherContext.Provider>
             </DOnTimeContext.Provider>
           </DRouteHistoryContext.Provider>
 

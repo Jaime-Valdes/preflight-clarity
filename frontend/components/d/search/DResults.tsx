@@ -18,7 +18,8 @@ import { getAirport } from "@preflight/shared/airports";
 import { compareDay, shownDifferences, smoothestWhy } from "@preflight/shared/dayCompare";
 import { CATEGORY_LABELS, orderByPriorities, type Rating } from "@preflight/shared/ratings";
 import type { FlightOption, SearchResults as DayResults } from "@preflight/shared/search";
-import { availabilityAt, daysToDeparture, hasLeft } from "@/components/c/common/availability";
+import { daysToDeparture, hasLeft } from "@/components/c/common/availability";
+import { dAvailability } from "@/lib/d/feeds";
 import { Sheet } from "@/components/c/common/Sheet";
 import { InterestCard } from "@/components/c/interest/InterestCard";
 import { DateStrip } from "@/components/c/search/DateStrip";
@@ -148,11 +149,12 @@ function Results({ day, params, today }: { day: RouteDay; params: Params; today:
   // Where focus goes once a filter change has rendered (the control used may be gone).
   const focusNext = useRef<string | null>(null);
   const { origin, destination, date } = day;
-  // Time-aware (docs/FEASIBILITY.md): the ratings use the route's history weeks out and the
-  // flight's own forecast within 2 days; the only thing the page itself needs to know is
-  // whether that forecast exists (for the compare event) and whether the airframe is assigned.
+  // Time-aware (docs/FEASIBILITY.md): the ratings use the route's measured history at every horizon until a
+  // real flight forecast is connected (lib/d/feeds.ts); the page itself only needs to know whether a forecast
+  // exists (for the compare event) and whether the airframe is assigned.
   const daysUntil = daysToDeparture(today, date);
-  const avail = availabilityAt(today, date);
+  // Only what D has a real feed for (lib/d/feeds.ts): no flight forecast, no assigned aircraft yet.
+  const avail = dAvailability(daysUntil);
   const scores = avail.turbulence;
   // Campaign tags in the link stay on this page's own links (filters, nearby dates).
   const campaign = useMemo(() => campaignParams(params), [params]);

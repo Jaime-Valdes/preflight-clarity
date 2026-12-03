@@ -189,6 +189,14 @@ export interface RatingInput {
    * store); null or left out when the day came without it, and the cruise rating then says so.
    */
   history?: RouteHistoryDay | null;
+  /**
+   * Which per-flight feeds are connected. Until a real one is, its part is never used, whatever the
+   * calendar says: `forecast` (a turbulence and wind forecast for this flight, from 2 days out) and
+   * `airframe` (the assigned aircraft, from the day before). Version D passes none (docs/REAL_DATA.md:
+   * the flight's own forecast and assigned aircraft are still the generator's), so it rates from the
+   * measured history and the scheduled aircraft at every horizon.
+   */
+  feeds?: { forecast?: boolean; airframe?: boolean };
 }
 
 const SMOOTH_TIERS: readonly SmoothTier[] = ["bumpy", "slightly_bumpy", "moderate", "smooth", "very_smooth"];
@@ -215,7 +223,14 @@ export function tierLabel(category: RatingCategory, tier: RatingTier): string {
 export function rateFlight(input: RatingInput): Rating[] {
   const f = input.option.flight;
   const daysUntil = isISODate(input.today) ? daysBetween(input.today, f.input.date) : Infinity;
-  const availability = availabilityFor(daysUntil);
+  const calendar = availabilityFor(daysUntil);
+  // What the calendar allows, limited to the feeds that are connected.
+  const availability: Availability = {
+    ...calendar,
+    turbulence: calendar.turbulence && input.feeds?.forecast === true,
+    weatherDetail: calendar.weatherDetail && input.feeds?.forecast === true,
+    airframe: calendar.airframe && input.feeds?.airframe === true,
+  };
   const geo = geometryFor(f);
   return [
     availability.turbulence ? rateCruiseForecast(f, input.history) : rateCruiseHistory(f, geo, input.history),

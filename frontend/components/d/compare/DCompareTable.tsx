@@ -429,7 +429,7 @@ export function DCompareTable({ columns, names, onRemove }: CompareTableProps) {
               {row("Type", (c) => (
                 <Value
                   main={displayAircraftName(c.flight.aircraft)}
-                  sub={c.flight.aircraft.listedAs ? `Scheduled aircraft · facts for a similar type, the ${c.flight.aircraft.fullName}` : c.avail.airframe ? "Assigned aircraft · can change" : "Scheduled aircraft"}
+                  sub={c.flight.aircraft.listedAs ? `Scheduled aircraft · facts for a similar type, the ${c.flight.aircraft.fullName}` : "Scheduled aircraft"}
                 />
               ))}
               {row("Type", (c) => (

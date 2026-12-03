@@ -272,6 +272,8 @@ const historyFor = (options: readonly FlightOption[], date: string): RouteHistor
   }
   return routeHistoryDay(madeUpTable, options.map((o) => [o.flight.origin.code, o.flight.destination.code] as const), date);
 };
+/** Every per-flight feed connected: the forecast path's checks. */
+const FEEDS = { forecast: true, airframe: true } as const;
 let measuredFlights = 0;
 let byRouteFlights = 0;
 let windowPairs = 0;
@@ -308,7 +310,14 @@ for (const [o, d] of routes) {
     served = true;
     const history = historyFor(options, date);
     const far = options.map((option) => rateFlight({ option, today: addDays(date, -FAR_DAYS), history }));
-    const near = options.map((option) => rateFlight({ option, today: addDays(date, -1), history }));
+    // The forecast path, as it will run once a real forecast and status feed are connected (feeds); version D
+    // passes no feeds yet, and then a day out must rate exactly as weeks out: measured history, scheduled aircraft.
+    const near = options.map((option) => rateFlight({ option, today: addDays(date, -1), history, feeds: FEEDS }));
+    options.forEach((option, i) => {
+      const unfed = rateFlight({ option, today: addDays(date, -1), history });
+      check(JSON.stringify(unfed) === JSON.stringify(far[i]), `${tag} ${option.key}: without feeds, a day out does not rate as weeks out`);
+      check(rateFlight({ option, today: date, history })[0].basis === "history", `${tag} ${option.key}: without feeds, the day itself is not rated from measured history`);
+    });
     options.forEach((option, i) => {
       const f = option.flight;
       const ftag = `${tag} ${option.key}`;
@@ -317,7 +326,7 @@ for (const [o, d] of routes) {
 
       for (const [mode, ratings] of [["booking", far[i]], ["forecast", near[i]]] as const) {
         const mtag = `${ftag} (${mode})`;
-        check(JSON.stringify(rateFlight({ option, today: addDays(date, mode === "booking" ? -FAR_DAYS : -1), history })) === JSON.stringify(ratings), `${mtag}: not deterministic`);
+        check(JSON.stringify(rateFlight({ option, today: addDays(date, mode === "booking" ? -FAR_DAYS : -1), history, ...(mode === "forecast" ? { feeds: FEEDS } : {}) })) === JSON.stringify(ratings), `${mtag}: not deterministic`);
         check(ratings.length === 4 && ratings.every((r, k) => r.category === RATING_CATEGORIES[k]), `${mtag}: four categories in order`);
         for (const r of ratings) {
           const rtag = `${mtag} ${r.category}`;
@@ -543,10 +552,12 @@ for (const category of ["cruise", "takeoff_landing"] as const) {
 // ── Horizon edges and odd input ─────────────────────────────────────────────
 
 const edge = searchFlights({ origin: "JFK", destination: "LAX", date: "2027-03-10" }).options[0];
-const basisAt = (daysUntil: number) => rateFlight({ option: edge, today: addDays("2027-03-10", -daysUntil) })[0].basis;
-check(basisAt(TURBULENCE_FORECAST_DAYS + 1) === "history" && basisAt(TURBULENCE_FORECAST_DAYS) === "forecast" && basisAt(0) === "forecast", "basis flips at TURBULENCE_FORECAST_DAYS");
-check(rateFlight({ option: edge, today: "" })[0].basis === "history" && rateFlight({ option: edge, today: "not a date" })[1].basis === "history", "an invalid today means booking time");
-check(rateFlight({ option: edge, today: "2027-03-11" })[0].basis === "forecast", "a flight that already left rates from its forecast");
+const basisAt = (daysUntil: number, feeds?: typeof FEEDS) => rateFlight({ option: edge, today: addDays("2027-03-10", -daysUntil), feeds })[0].basis;
+check(basisAt(TURBULENCE_FORECAST_DAYS + 1, FEEDS) === "history" && basisAt(TURBULENCE_FORECAST_DAYS, FEEDS) === "forecast" && basisAt(0, FEEDS) === "forecast", "with a forecast feed, the basis flips at TURBULENCE_FORECAST_DAYS");
+check([TURBULENCE_FORECAST_DAYS + 1, TURBULENCE_FORECAST_DAYS, 1, 0, -1].every((d) => basisAt(d) === "history"), "without a forecast feed, the basis is measured history at every horizon");
+check(rateFlight({ option: edge, today: "", feeds: FEEDS })[0].basis === "history" && rateFlight({ option: edge, today: "not a date", feeds: FEEDS })[1].basis === "history", "an invalid today means booking time");
+check(rateFlight({ option: edge, today: "2027-03-11", feeds: FEEDS })[0].basis === "forecast", "a flight that already left rates from its forecast");
+check(!rateFlight({ option: edge, today: "2027-03-10", feeds: { forecast: true } })[2].numbers.some((n) => n.label === "Assigned aircraft"), "no assigned aircraft without a status feed");
 
 // ── Route history (shared/src/routeHistory.ts) ─────────────────────────────
 

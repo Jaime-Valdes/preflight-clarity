@@ -18,7 +18,8 @@ export function DComparePage() {
       Empty={DCompareEmpty}
       note="Each flight is rated in plain words for what matters to you; tap a rating for how it is worked out. Airlines don’t publish who will fly a given flight, so “Who flies it” lists the rules every airline pilot meets. Nothing can be booked here."
       showScores={false}
-      illustrative="The 2-day forecast is illustrative."
+      // Nothing on D's compare page is generated (docs/REAL_DATA.md, "Status: what D shows near departure").
+      illustrative=""
       loading={<DLoading />}
     />
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, ChevronDown, CircleCheck, Plane } from "lucide-react";
-import { Fragment, useId, useState } from "react";
+import { Fragment, useId, useState, type ReactNode } from "react";
 import { availabilityFor } from "@preflight/shared/forecast";
 import type { Flight, SectionContext, SectionProps } from "@preflight/shared/types";
 import { cn } from "@/lib/cn";
@@ -24,10 +24,12 @@ const AISLE_LABEL = { narrow: "Single-aisle cabin", wide: "Twin-aisle cabin" } a
  * to the global fleet average and the cabin-noise band next to the typical jet
  * cabin (shared/src/benchmarks.ts), so the figures mean something on their own.
  */
-export function AircraftSection({ flight, ctx }: SectionProps) {
+export function AircraftSection({ flight, ctx, fleet }: SectionProps & { fleet?: ReactNode }) {
   const tracker = useTracker();
   const { aircraft } = flight;
-  const assigned = availabilityFor(ctx.daysUntil).airframe;
+  // Version D passes `fleet` (its own fleet-age box, or null for none): no assigned airframe, no generated ages.
+  // Left out, the box is the generator's, as in A, B and C.
+  const assigned = fleet === undefined && availabilityFor(ctx.daysUntil).airframe;
   const noise = cabinNoiseBand(aircraft.cabinNoiseDb);
   const [explainerOpen, setExplainerOpen] = useState(false);
   const explainerId = useId();
@@ -67,36 +69,40 @@ export function AircraftSection({ flight, ctx }: SectionProps) {
       </div>
 
       {/* The airframe: assigned about a day before departure; until then, the airline's fleet of this model */}
-      <div className="rounded-2xl bg-canvas/70 px-3.5 py-3 ring-1 ring-inset ring-line/70">
-        {assigned ? (
-          <>
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-400">Assigned aircraft</div>
-            <div className="mt-1 text-[15px] font-bold leading-snug text-ink-900">
-              <span className="tabular-nums">{aircraft.tailNumber}</span> ·{" "}
-              <span className="whitespace-nowrap tabular-nums">{ageValue(aircraft.ageYears)} old</span>
-            </div>
-            <div className="mt-0.5 text-xs leading-snug text-ink-500">
-              Delivered in <span className="tabular-nums">{aircraft.deliveredYear}</span> · can change before departure
-            </div>
-            <BenchmarkLine benchmark="fleetAgeYears" value={aircraft.ageYears} className="mt-1.5" />
-          </>
-        ) : (
-          <>
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-400">Fleet age</div>
-            <div className="mt-1 text-[15px] font-bold leading-snug text-ink-900">
-              {possessive(flight.airline.name)} {aircraft.model}s: average{" "}
-              <span className="whitespace-nowrap tabular-nums">{yearsNumber(aircraft.fleetAvgAgeYears)} years old</span>{" "}
-              <span className="whitespace-nowrap font-semibold text-ink-500 tabular-nums">
-                ({ageRangeLabel(aircraft.fleetAgeRange)})
-              </span>
-            </div>
-            <div className="mt-0.5 text-xs leading-snug text-ink-500">
-              The exact plane is assigned about a day before departure.
-            </div>
-            <BenchmarkLine benchmark="fleetAgeYears" value={aircraft.fleetAvgAgeYears} className="mt-1.5" />
-          </>
-        )}
-      </div>
+      {fleet !== undefined ? (
+        fleet
+      ) : (
+        <div className="rounded-2xl bg-canvas/70 px-3.5 py-3 ring-1 ring-inset ring-line/70">
+          {assigned ? (
+            <>
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-400">Assigned aircraft</div>
+              <div className="mt-1 text-[15px] font-bold leading-snug text-ink-900">
+                <span className="tabular-nums">{aircraft.tailNumber}</span> ·{" "}
+                <span className="whitespace-nowrap tabular-nums">{ageValue(aircraft.ageYears)} old</span>
+              </div>
+              <div className="mt-0.5 text-xs leading-snug text-ink-500">
+                Delivered in <span className="tabular-nums">{aircraft.deliveredYear}</span> · can change before departure
+              </div>
+              <BenchmarkLine benchmark="fleetAgeYears" value={aircraft.ageYears} className="mt-1.5" />
+            </>
+          ) : (
+            <>
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-400">Fleet age</div>
+              <div className="mt-1 text-[15px] font-bold leading-snug text-ink-900">
+                {possessive(flight.airline.name)} {aircraft.model}s: average{" "}
+                <span className="whitespace-nowrap tabular-nums">{yearsNumber(aircraft.fleetAvgAgeYears)} years old</span>{" "}
+                <span className="whitespace-nowrap font-semibold text-ink-500 tabular-nums">
+                  ({ageRangeLabel(aircraft.fleetAgeRange)})
+                </span>
+              </div>
+              <div className="mt-0.5 text-xs leading-snug text-ink-500">
+                The exact plane is assigned about a day before departure.
+              </div>
+              <BenchmarkLine benchmark="fleetAgeYears" value={aircraft.fleetAvgAgeYears} className="mt-1.5" />
+            </>
+          )}
+        </div>
+      )}
 
       {/* Facts about the model */}
       <div>
