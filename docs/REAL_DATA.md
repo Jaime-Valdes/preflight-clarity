@@ -88,6 +88,72 @@ Fares and seat availability wait for a business decision (booking partner) and s
 - Fares (if ever shown as real): full price at the moment shown, code-share operator named on the first
   screen, quoted-at time visible.
 
+## Status (2026-12-03): what D shows near departure; airport weather; fleet ages
+
+Branch `d/real-data-tonight` (not merged). Until this step, version D switched to the generator near departure: within 2
+days the cruise and takeoff & landing ratings came from the generator's flight forecast ("Expect…"), a day out the
+flight page showed a generated tail number, airframe age and delivery year, on the day a generated gate, and within 7
+days the generator's airport weather. Under "More detail" it also kept version C's generated seat map (seats "open right
+now"), fleet ages, safety score (out of 100), comfort score (out of 10), cabin-crew rating, legroom, seat width and
+amenities. All of that is gone from D; each piece is either real now or left out and said so.
+
+**One rule for what D shows, and when** (`frontend/lib/d/feeds.ts`). The calendar (`shared/src/forecast.ts`) says when
+a fact exists; D shows it only once a real feed for it is connected: `D_FEEDS = { forecast: false, airframe: false,
+gate: false }`. `rateFlight` takes `feeds` and uses the forecast and the assigned airframe only when they are passed; D
+passes none, so a flight 1 day out rates exactly as it does weeks out (measured history, scheduled aircraft), checked in
+`shared/scripts/check-ratings.ts`. The forecast code path stays, tested with every feed on, for when GTG is connected
+(item 6 below). D's pages read the calendar only through `dAvailability`, and the copy never promises a forecast
+("Forecast from …" is gone).
+
+**Airport weather (real, item 2 of the order of work)**: `GET /weather/day?airports=JFK,LAX&date=YYYY-MM-DD`
+(`backend/src/routes/weather.ts`, `backend/src/lib/weather/index.ts`, shared shape in `shared/src/weather.ts`).
+- US airports: the US National Weather Service, free, no key, public domain. `/points/{lat},{lon}` once per airport
+  and process, then the hourly forecast (condition, temperature, wind, chance of precipitation, about 156 hours ahead)
+  and the raw grid for the gusts (km/h, as UTC intervals). The client names itself generically
+  (`preflight-clarity prototype (github.com/…)`), no personal contact.
+- Elsewhere: Open-Meteo (free for non-commercial use, CC BY 4.0, credited under the forecast), hourly, 8 days.
+- Each airport's answer is kept 30 minutes per process (a failure 5), 4 s per source; the response is cached 15
+  minutes publicly (1 minute when an airport is missing). Only the local day and the day after are returned.
+- Measured on 2026-12-03: JFK, LAX, DEN (NWS) and LHR (Open-Meteo) together in about 0.5 s.
+- D's weather section (`DWeatherSection.tsx`, under More detail) asks for it only within 7 days and shows the
+  departure and arrival hours: condition, °F, wind and gusts, chance of rain or snow from 20%, the source and its update
+  time. Gusts of 25 mph or more add a calm line about the climb or the landing. Weeks out it says when the forecasts come
+  out. Results pages don't wait for it. The ratings don't use it yet: our own MADIS check (above) found gusty hours go with
+  bumpier takeoffs and landings (correlation about −0.65 across airport × time-of-day cells), so a forecast-based takeoff
+  & landing rating within 2 days could rest on the NWS gust forecast; that is a modelling decision for the owner.
+
+**Fleet ages (real, part of item 5)**: `frontend/lib/d/fleetAges.ts`, from the airlines' own 10-K filings for 2025
+(Item 2, Properties: mainline fleet by type with average age at December 31, 2025), each read twice from SEC EDGAR:
+Delta (17 types), United (19; the schedule's B739 and B772 cover the -900/-900ER and 777-200/-200ER, the ER figure
+stands for both), Alaska Air Group (Alaska and Hawaiian together, one certificate since October 2025, plus the regional
+E175s flown for Alaska; applied to AS, HA and QX), JetBlue (whole years by cabin version; versions of one type combined,
+weighted by count, kept to whole years) and Southwest (whole years). American's 10-K could not be read to its fleet
+table tonight (the fetch stops in the risk factors); its flights, the regional operators' and airlines abroad show no
+age ("We don't have …'s own figure for this type yet"). Refresh once a year when the new 10-Ks are filed (February).
+The generator's per-flight assigned aircraft (tail, age, delivery year) stays out until a status feed (AeroDataBox
+status, step 7) is connected.
+
+**Left out, with the reason on the page or here**:
+- Seat map and open seats: no seat-map feed; "Where to sit" gives the over-wing advice only.
+- Safety score, comfort score, cabin-crew rating: invented (or unlicensable, Skytrax); the airline section says who
+  oversees the airline (for a US airline, the FAA's Part 121 rules for scheduled airlines) and shows the US DOT on-time
+  figures. IOSA registration per airline was not added: IATA's registry (ic.iata.org) needs a login, so it couldn't be
+  checked tonight.
+- Legroom, seat width, amenities: hand-entered per airline, unsourced; left out of the airline section. The Space &
+  quiet rating still uses the hand-entered typical pitch per airline (`PITCH_BY_AIRLINE` in `shared/src/fakeFlight.ts`)
+  and the catalogue's seat width, and a modelled typical fullness; making it real needs the seat-spec table (item 5).
+- The flight's own turbulence forecast within 2 days: GTG (item 6); until then the measured history.
+
+**Still generated in D**: the whole day when the schedule API can't answer (the browser's illustrative day, labelled
+"Illustrative schedule"); the terminal when AeroDataBox doesn't publish one (a hand table by airline and airport);
+the Space & quiet inputs above; the cabin-noise band and cruise altitude per type (catalogue reference figures).
+
+**Tests**: backend 184/184 (weather parsing, durations, caching, validation, the route with a stubbed fetch);
+`check-ratings.ts` (feeds off = weeks-out rating at every horizon; feeds on = the forecast path);
+`check-day-compare.ts` (D files read the calendar only through `dAvailability`, pass no feeds, read none of the
+generator's invented figures, and every More detail section has D's own body; fleet-age spot values as filed; banned
+words in the new files).
+
 ## Status (2026-11-30): fares
 
 Version D shows two real fare figures beside the flights. The flights' own prices stay illustrative (the generator's,
